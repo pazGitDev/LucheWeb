@@ -6,6 +6,11 @@ const secret = "250825"
 
 const max_digits = 6
 
+// Textos del tutorial inicial (según dispositivo)
+const pc_tutorial = "Mueve el mouse para ver a los lados y haz clic para interactuar"
+
+const mobile_tutorial = "Mueve el teléfono para mirar a los lados y pulsa con el dedo para interactuar"
+
 // ✏️ Textos de los papeles (usa \n para saltos de línea)
 const left_note = "Es una fecha. \n\n ¡Una fecha que te encanta!"
 
@@ -31,6 +36,13 @@ fn is_correct(code: String) -> Bool {
   code == secret
 }
 
+@external(javascript, "./fx_ffi.mjs", "show_intro")
+fn show_intro(
+  pc_text: String,
+  mobile_text: String,
+  on_start: fn() -> Nil,
+) -> Nil
+
 @external(javascript, "./lock_ffi.mjs", "show_lock")
 fn show_lock(
   left_note: String,
@@ -49,11 +61,13 @@ fn start(
 ) -> Nil
 
 pub fn main() -> Nil {
-  show_lock(left_note, right_note, add_digit, remove_digit, is_correct, fn() {
-    start(
-      "imagen.jpg",
-      "Aquí va el texto de la cara trasera de la tarjeta. Cámbialo por lo que quieras.",
-      next_angle,
-    )
+  show_intro(pc_tutorial, mobile_tutorial, fn() {
+    show_lock(left_note, right_note, add_digit, remove_digit, is_correct, fn() {
+      start(
+        "imagen.jpg",
+        "Aquí va el texto de la cara trasera de la tarjeta. Cámbialo por lo que quieras.",
+        next_angle,
+      )
+    })
   })
 }

@@ -1,14 +1,24 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import {
+  createSnow,
+  playSound,
+  requestMotionPermission,
+  toTexture,
+  unlockAudio,
+  wrapText,
+} from "./fx_ffi.mjs";
 
 // ================= AJUSTES (puedes tocarlos) =================
-const MAX_YAW = THREE.MathUtils.degToRad(60); // giro máximo de la cámara
+const MAX_YAW = THREE.MathUtils.degToRad(60);   // giro máximo horizontal de la cámara
+const MAX_PITCH = THREE.MathUtils.degToRad(7);  // giro vertical suave con ratón en PC
+const MAX_ROLL = THREE.MathUtils.degToRad(3.2); // inclinación lateral suave al mirar a los lados
 const PHONE_SENSITIVITY = 1.5; // móvil: 1.5 = giras 40° y la cámara gira 60°
 const PHONE_DIRECTION = 1;     // si en el móvil gira al revés, cámbialo a -1
 const SMOOTH = 0.08;           // suavidad del giro de cámara
 
 const MAX_DIGITS = 6;
-const KEYPAD_SCALE = 0.8; // tamaño del teclado (1 = tamaño anterior)
+const KEYPAD_SCALE = 0.8; // tamaño del teclado (1 = tamaño original)
 const PAPER_Z = 3.4;      // más alto = papeles más hacia los lados (más cerca de ti)
 const WALL_H = 24;        // altura de las paredes
 
@@ -25,14 +35,6 @@ const KEY_DEPTH = 0.4;
 const KEY_RADIUS = 0.12; // redondeo de las teclas
 const KEY_TRAVEL = 0.12; // cuánto se hunde una tecla al pulsarla
 
-// ================= Texturas con canvas =================
-function toTexture(canvas) {
-  const t = new THREE.CanvasTexture(canvas);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-
 function keyTexture(text, bg, fg) {
   const c = document.createElement("canvas");
   c.width = c.height = 128;
@@ -47,43 +49,48 @@ function keyTexture(text, bg, fg) {
   return toTexture(c);
 }
 
-function wrap(ctx, text, maxWidth) {
-  const lines = [];
-  for (const para of text.split("\n")) {
-    let line = "";
-    for (const word of para.split(" ")) {
-      const test = line ? line + " " + word : word;
-      if (ctx.measureText(test).width > maxWidth && line) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = test;
-      }
-    }
-    lines.push(line);
-  }
-  return lines;
+function drawPaper(canvas, text) {
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fdf6e3";
+  ctx.fillRect(0, 0, 600, 800);
+
+  // Marco cálido navideño (dorado exterior + línea fina carmesí)
+  ctx.strokeStyle = "#d4b982";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 592, 792);
+  ctx.strokeStyle = "#9e2a2b";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(18, 18, 564, 764);
+
+  ctx.fillStyle = "#2a201b";
+  ctx.font = '600 52px "Caveat", cursive';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  const lines = wrapText(ctx, text, 490);
+  const lh = 64;
+  const y0 = 400 - ((lines.length - 1) * lh) / 2;
+  lines.forEach((l, i) => ctx.fillText(l, 300, y0 + i * lh));
 }
 
 function paperTexture(text) {
   const c = document.createElement("canvas");
   c.width = 600;
   c.height = 800;
-  const ctx = c.getContext("2d");
-  ctx.fillStyle = "#fffdf5";
-  ctx.fillRect(0, 0, 600, 800);
-  ctx.strokeStyle = "#e6e2d3";
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, 594, 794);
-  ctx.fillStyle = "#222";
-  ctx.font = "40px sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  const lines = wrap(ctx, text, 480);
-  const lh = 56;
-  const y0 = 400 - ((lines.length - 1) * lh) / 2;
-  lines.forEach((l, i) => ctx.fillText(l, 300, y0 + i * lh));
-  return toTexture(c);
+  drawPaper(c, text);
+  const tex = toTexture(c);
+
+  // Si la fuente manuscrita termina de cargar después, redibuja el papel
+  if (document.fonts && document.fonts.load) {
+    document.fonts
+      .load('600 52px "Caveat"')
+      .then(() => {
+        drawPaper(c, text);
+        tex.needsUpdate = true;
+      })
+      .catch(() => {});
+  }
+  return tex;
 }
 
 // ================= Pantalla de la combinación =================
@@ -93,22 +100,29 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const dom = renderer.domElement;
   dom.style.touchAction = "none";
+  document.body.style.background = "#16241c";
   document.body.appendChild(dom);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xdcdcdc);
-  scene.add(new THREE.AmbientLight(0xffffff, 1.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  scene.background = new THREE.Color(0x16241c);
+  scene.add(new THREE.AmbientLight(0xfff1dc, 1.35));
+
+  const sun = new THREE.DirectionalLight(0xffe6bd, 1.2);
   sun.position.set(2, 4, 6);
   scene.add(sun);
 
+  const warmGlow = new THREE.PointLight(0xffb866, 1.6, 18);
+  warmGlow.position.set(0, 2.2, 4.2);
+  scene.add(warmGlow);
+
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
   camera.position.set(0, 0, 6.5);
+  camera.rotation.order = "YXZ";
 
-  // ---------- Habitación: pared del fondo + izquierda + derecha ----------
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 1 });
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0xcfcfcf, roughness: 1 });
-  const ceilMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f7, roughness: 1 });
+  // ---------- Habitación navideña: pino oscuro + madera cálida ----------
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x223b2d, roughness: 0.95 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x3d2417, roughness: 0.9 });
+  const ceilMat = new THREE.MeshStandardMaterial({ color: 0x1b2d23, roughness: 1 });
 
   const back = new THREE.Mesh(new THREE.PlaneGeometry(10, WALL_H), wallMat);
   const left = new THREE.Mesh(new THREE.PlaneGeometry(10, WALL_H), wallMat);
@@ -125,6 +139,19 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   ceiling.position.set(0, WALL_H / 2, 5);
   scene.add(back, left, right, floor, ceiling);
 
+  // ---------- Nieve suave en la escena ----------
+  const snow = createSnow(scene, {
+    count: 110,
+    width: 9.2,
+    height: 10,
+    zMin: 0.6,
+    zMax: 5.8,
+    size: 0.11,
+    speedMin: 0.35,
+    speedMax: 0.75,
+    opacity: 0.6,
+  });
+
   // ---------- Papeles colgados ----------
   function addPaper(text, x, rotY, z, tilt) {
     const g = new THREE.Group();
@@ -133,8 +160,8 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
       new THREE.MeshStandardMaterial({ map: paperTexture(text), roughness: 0.9 }),
     );
     const tape = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.7, 0.22),
-      new THREE.MeshStandardMaterial({ color: 0xf2d97a, transparent: true, opacity: 0.85 }),
+      new THREE.PlaneGeometry(0.75, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xb3262e, transparent: true, opacity: 0.9 }),
     );
     tape.position.set(0, 1.6, 0.005);
     g.add(paper, tape);
@@ -146,14 +173,21 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   addPaper(leftNote, -4.99, Math.PI / 2, PAPER_Z, 0.03);
   addPaper(rightNote, 4.99, -Math.PI / 2, PAPER_Z, -0.03);
 
-  // ---------- Teclado 3D ----------
+  // ---------- Teclado 3D navideño ----------
   const keypad = new THREE.Group();
   keypad.scale.setScalar(KEYPAD_SCALE);
   scene.add(keypad);
 
+  const goldTrim = new THREE.Mesh(
+    new RoundedBoxGeometry(3.34, 4.94, 0.22, 4, 0.17),
+    new THREE.MeshStandardMaterial({ color: 0xc9a24d, roughness: 0.4, metalness: 0.25 }),
+  );
+  goldTrim.position.z = 0.11;
+  keypad.add(goldTrim);
+
   const panel = new THREE.Mesh(
     new RoundedBoxGeometry(3.2, 4.8, 0.3, 4, 0.15),
-    new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: 0x5c181d, roughness: 0.55 }),
   );
   panel.position.z = 0.15;
   keypad.add(panel);
@@ -163,7 +197,7 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   dispCanvas.width = 512;
   dispCanvas.height = 128;
   const dispTex = toTexture(dispCanvas);
-  const dispSide = new THREE.MeshStandardMaterial({ color: 0x111111 });
+  const dispSide = new THREE.MeshStandardMaterial({ color: 0x1a1210 });
   const display = new THREE.Mesh(new RoundedBoxGeometry(2.6, 0.7, 0.1, 3, 0.04), [
     dispSide, dispSide, dispSide, dispSide,
     new THREE.MeshBasicMaterial({ map: dispTex }),
@@ -174,7 +208,7 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
 
   function drawDisplay(value, state = "normal") {
     const ctx = dispCanvas.getContext("2d");
-    ctx.fillStyle = state === "error" ? "#5a1010" : state === "ok" ? "#10361c" : "#101418";
+    ctx.fillStyle = state === "error" ? "#5c1014" : state === "ok" ? "#104022" : "#0d1812";
     ctx.fillRect(0, 0, 512, 128);
     ctx.font = "bold 80px monospace";
     ctx.textAlign = "center";
@@ -183,8 +217,8 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     for (let i = 0; i < MAX_DIGITS; i++) {
       const filled = i < value.length;
       ctx.fillStyle = filled
-        ? state === "error" ? "#ff6b6b" : state === "ok" ? "#69db7c" : "#ffffff"
-        : state === "error" ? "#8a3a3a" : "#4a525c";
+        ? state === "error" ? "#ff8787" : state === "ok" ? "#8ce99a" : "#fff8e7"
+        : state === "error" ? "#8f3b3f" : "#3b5446";
       ctx.fillText(filled ? value[i] : "–", slot * i + slot / 2, 68);
     }
     dispTex.needsUpdate = true;
@@ -198,10 +232,16 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   KEY_ROWS.forEach((row, r) => {
     row.forEach((name, c) => {
       const isEnter = name === "enter";
-      const bg = isEnter ? "#1c1c1c" : "#f0f0f0";
-      const fg = isEnter ? "#ffffff" : "#111111";
-      const side = new THREE.MeshStandardMaterial({ color: isEnter ? 0x333333 : 0xd0d0d0, roughness: 0.5 });
-      const front = new THREE.MeshStandardMaterial({ map: keyTexture(LABELS[name] ?? name, bg, fg), roughness: 0.5 });
+      const bg = isEnter ? "#1f5c3a" : "#fdf7ea";
+      const fg = isEnter ? "#fff8e7" : "#1d2a22";
+      const side = new THREE.MeshStandardMaterial({
+        color: isEnter ? 0x16422a : 0xdfd3bc,
+        roughness: 0.5,
+      });
+      const front = new THREE.MeshStandardMaterial({
+        map: keyTexture(LABELS[name] ?? name, bg, fg),
+        roughness: 0.5,
+      });
       const mesh = new THREE.Mesh(
         new RoundedBoxGeometry(KEY_SIZE, KEY_SIZE, KEY_DEPTH, 4, KEY_RADIUS),
         [side, side, side, side, front, side],
@@ -222,11 +262,15 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
 
   function press(key) {
     if (busy) return;
+    unlockAudio();
+    playSound("tecla");
+
     if (key === "back") value = removeDigit(value);
     else if (key === "enter") {
       if (value.length === 0) return;
       return submit();
     } else value = addDigit(value, key);
+
     drawDisplay(value);
     // Si se llenan los 6 dígitos y son incorrectos, se detecta solo
     if (value.length === MAX_DIGITS && !isCorrect(value)) submit();
@@ -236,8 +280,10 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     busy = true;
     if (isCorrect(value)) {
       drawDisplay(value, "ok");
+      setTimeout(() => playSound("aceptar"), 85);
       setTimeout(unlock, 700);
     } else {
+      setTimeout(() => playSound("error"), 85);
       shakeEnd = clock.elapsedTime + 0.4;
       // 3 parpadeos rojos (cada uno: 250 ms encendido + 250 ms apagado) y se vacía
       let step = 0;
@@ -278,35 +324,47 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
 
   let yaw = 0;
   let targetYaw = 0;
+  let pitch = 0;
+  let targetPitch = 0;
+  let roll = 0;
   let held = null;
   let moved = false;
   let downX = 0, downY = 0;
   let lastPointer = null;
   const clamp = (v) => Math.max(-MAX_YAW, Math.min(MAX_YAW, v));
 
-  dom.addEventListener("pointerdown", (e) => {
+  function onPointerDown(e) {
     downX = e.clientX;
     downY = e.clientY;
     moved = false;
     held = keyAt(e);
-  });
+  }
 
-  dom.addEventListener("pointermove", (e) => {
+  function onPointerMove(e) {
     lastPointer = e;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) moved = true;
-    // Solo el ratón mueve la cámara. En el móvil lo hace el giroscopio.
+    // Solo el ratón mueve la cámara en PC. En móvil lo hace el giroscopio.
     if (e.pointerType === "mouse") {
       const nx = (e.clientX / window.innerWidth) * 2 - 1;
-      targetYaw = -nx * MAX_YAW; // ratón a la izquierda → cámara a la izquierda
+      const ny = (e.clientY / window.innerHeight) * 2 - 1;
+      targetYaw = -nx * MAX_YAW;     // ratón a la izquierda → cámara a la izquierda
+      targetPitch = -ny * MAX_PITCH; // ratón arriba → ligera mirada hacia arriba
     }
-  });
+  }
 
-  dom.addEventListener("pointerup", (e) => {
+  function onPointerUp(e) {
     if (held && !moved && keyAt(e) === held) press(held.userData.key);
     held = null;
-  });
-  dom.addEventListener("pointercancel", () => { held = null; });
-  dom.addEventListener("pointerleave", () => { lastPointer = null; });
+  }
+
+  function onPointerCancel() { held = null; }
+  function onPointerLeave() { lastPointer = null; }
+
+  dom.addEventListener("pointerdown", onPointerDown);
+  dom.addEventListener("pointermove", onPointerMove);
+  dom.addEventListener("pointerup", onPointerUp);
+  dom.addEventListener("pointercancel", onPointerCancel);
+  dom.addEventListener("pointerleave", onPointerLeave);
 
   // ---------- Interacción: giro del teléfono ----------
   // Panel de diagnóstico: solo aparece si abres la web con ?debug al final
@@ -322,6 +380,7 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   let sensorEvents = 0;
   let lastOri = null;
   let heading0 = null;
+
   // Hacia dónde apunta la parte trasera del móvil (en el plano horizontal)
   function headingOf(e) {
     const d = Math.PI / 180;
@@ -331,8 +390,8 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     if (Math.hypot(vx, vy) < 0.15) return null; // móvil casi plano: lectura poco fiable
     return Math.atan2(vx, vy);
   }
-  function onOrientation(e) 
-  {
+
+  function onOrientation(e) {
     sensorEvents++;
     lastOri = e;
     if (e.alpha == null || e.beta == null || e.gamma == null) return;
@@ -342,22 +401,10 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     let diff = h - heading0;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff)); // normaliza a -180°..180°
     targetYaw = clamp(-diff * PHONE_SENSITIVITY * PHONE_DIRECTION);
+    targetPitch = 0;
   }
   window.addEventListener("deviceorientation", onOrientation);
-
-  // iPhone: pide permiso para el movimiento en el primer toque
-  let motionAsked = false;
-  function askMotion() {
-    if (motionAsked) return;
-    const D = window.DeviceOrientationEvent;
-    if (D && typeof D.requestPermission === "function") {
-      motionAsked = true;
-      D.requestPermission()
-        .then((s) => { if (s !== "granted") motionAsked = false; })
-        .catch(() => { motionAsked = false; });
-    }
-  }
-  window.addEventListener("pointerup", askMotion);
+  window.addEventListener("pointerup", requestMotionPermission);
 
   // ---------- Teclado físico (PC) ----------
   function onKey(e) {
@@ -397,7 +444,12 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     const now = clock.elapsedTime;
 
     yaw += (targetYaw - yaw) * SMOOTH;
-    camera.rotation.y = yaw;
+    pitch += (targetPitch - pitch) * SMOOTH;
+    const targetRoll = (yaw / MAX_YAW) * MAX_ROLL;
+    roll += (targetRoll - roll) * SMOOTH;
+    camera.rotation.set(pitch, yaw, roll, "YXZ");
+
+    snow.update(now, dt);
 
     for (const k of keyMeshes) {
       const d = k.userData;
@@ -412,13 +464,13 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     dom.style.cursor = lastPointer && keyAt(lastPointer) ? "pointer" : "default";
 
     if (debugEl) {
-    debugEl.textContent =
-      `https/seguro: ${window.isSecureContext}\n` +
-      `eventos del sensor: ${sensorEvents}\n` +
-      `alpha: ${lastOri ? lastOri.alpha?.toFixed(0) : "-"}  beta: ${lastOri ? lastOri.beta?.toFixed(0) : "-"}  gamma: ${lastOri ? lastOri.gamma?.toFixed(0) : "-"}\n` +
-      `yaw: ${(yaw * 180 / Math.PI).toFixed(0)}°`;
+      debugEl.textContent =
+        `https/seguro: ${window.isSecureContext}\n` +
+        `eventos del sensor: ${sensorEvents}\n` +
+        `alpha: ${lastOri ? lastOri.alpha?.toFixed(0) : "-"}  beta: ${lastOri ? lastOri.beta?.toFixed(0) : "-"}  gamma: ${lastOri ? lastOri.gamma?.toFixed(0) : "-"}\n` +
+        `yaw: ${(yaw * 180 / Math.PI).toFixed(0)}°  roll: ${(roll * 180 / Math.PI).toFixed(1)}°`;
     }
-    
+
     renderer.render(scene, camera);
   }
   animate();
@@ -429,8 +481,14 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("deviceorientation", onOrientation);
-    window.removeEventListener("pointerup", askMotion);
+    window.removeEventListener("pointerup", requestMotionPermission);
+    dom.removeEventListener("pointerdown", onPointerDown);
+    dom.removeEventListener("pointermove", onPointerMove);
+    dom.removeEventListener("pointerup", onPointerUp);
+    dom.removeEventListener("pointercancel", onPointerCancel);
+    dom.removeEventListener("pointerleave", onPointerLeave);
     if (debugEl) debugEl.remove();
+    snow.dispose();
     scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {

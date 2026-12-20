@@ -14,19 +14,26 @@ description: >-
 
 - `src/card3d.gleam` — Application logic & editable content:
   - `secret` (`"250825"`), `max_digits` (`6`)
+  - `pc_tutorial`, `mobile_tutorial` (initial black tutorial overlay copy)
   - `left_note`, `right_note` (texts for the two side-wall notes)
   - `add_digit`, `remove_digit`, `is_correct`, `next_angle` (`current +. pi`)
-  - `main()` calls `show_lock(...)` and, on unlock, calls `start(image_url, back_text, next_angle)`
-- `src/lock_ffi.mjs` — Screen 1 (3D room, left/right paper notes, 3D rounded-key keypad, LCD display):
-  - Mouse horizontal movement (PC) and `deviceorientation` gyroscope (mobile) rotate camera yaw up to `MAX_YAW` (60°).
+  - `main()` calls `show_intro(...)` -> `show_lock(...)` -> `start(image_url, back_text, next_angle)`
+- `src/fx_ffi.mjs` — Shared UI, audio, snow, and canvas helpers:
+  - `show_intro(pcText, mobileText, onStart)`: Fullscreen black tutorial screen with PC/mobile detection (`pointer: coarse` / UA); clicking/tapping unlocks Web Audio API, preloads WAVs, requests iOS motion permission, and fades into the room.
+  - `playSound(name)`: Low-latency Web Audio API playback from `docs/sounds/{tecla,aceptar,error}.wav` (gracefully silent if files are not added yet).
+  - `createSnow(scene, opts)`: Shared soft-flake `THREE.Points` snowfall particle system.
+  - `toTexture` / `wrapText`: Shared canvas helpers.
+- `src/lock_ffi.mjs` — Screen 1 (Christmas-themed 3D room, handwritten `Caveat` paper notes with crimson tape, burgundy/gold 3D keypad, LCD display, snow):
+  - Mouse horizontal + slight vertical movement (PC) and `deviceorientation` gyroscope (mobile) rotate camera yaw (`MAX_YAW` 60°), subtle vertical pitch (`MAX_PITCH` 7° on PC), and subtle lateral roll (`MAX_ROLL` 3.2° via `YXZ` rotation order).
+  - Plays `tecla.wav` on key press, `aceptar.wav` on valid code, `error.wav` on invalid code.
   - Supports 3D raycasted clicks/taps and physical keyboard (`0-9`, `Backspace`, `Enter`).
   - Auto-submits on 6 *incorrect* digits (3 red blinks + horizontal shake + clear). Correct code requires pressing `Enter` (`↵`), turns green, fades out, calls `cleanup()`, and invokes `onUnlock()`.
-  - Append `?debug` to the URL to show a live sensor telemetry overlay (`isSecureContext`, `sensorEvents`, `alpha/beta/gamma`, `yaw`).
-- `src/card_ffi.mjs` — Screen 2 (floating 2:3 3D card):
-  - Renders front image (`docs/imagen.jpg` or URL) cropped like CSS `cover`, and centered wrapped `back_text` on the back.
+  - Append `?debug` to the URL to show a live sensor telemetry overlay (`isSecureContext`, `sensorEvents`, `alpha/beta/gamma`, `yaw`, `roll`).
+- `src/card_ffi.mjs` — Screen 2 (Christmas-themed floating 2:3 3D card with falling snow):
+  - Renders front image (`docs/imagen.jpg` or URL) cropped like CSS `cover` inside a warm ivory/gold frame, and centered wrapped `back_text` on the back.
   - Clicking the card calls Gleam's `next_angle` (+180° / `π` rad) for smooth rotation.
 - `index.js` — esbuild entry point importing `main` from `./build/dev/javascript/card3d/card3d.mjs`.
-- `docs/` — **GitHub Pages publish directory** (`index.html`, `imagen.jpg`, generated `bundle.js`). **Do not rename `docs/`** unless also switching GitHub Pages from branch-based `/docs` deployment to a custom GitHub Actions workflow.
+- `docs/` — **GitHub Pages publish directory** (`index.html` loading Google Font `Caveat`, `imagen.jpg`, `sounds/` for `tecla.wav`, `aceptar.wav`, `error.wav`, and generated `bundle.js`). **Do not rename `docs/`** unless also switching GitHub Pages from branch-based `/docs` deployment to a custom GitHub Actions workflow.
 
 ## Build, Serve & Deploy Commands
 
