@@ -65,7 +65,7 @@ pub fn main() -> Nil {
     show_lock(left_note, right_note, add_digit, remove_digit, is_correct, fn() {
       start(
         "imagen.jpg",
-        "Aquí va el texto de la cara trasera de la tarjeta. Cámbialo por lo que quieras.",
+        "Siempre haz buscado cuidarme, consentirme, y hacerme sentir lo más valioso y apreciado posible. No voy a olvidar todas las veces que haz preparado algo para que comamos, realmente se nota que todo lo haces con cariño y por ello siempre apreciare toda obra tuya, pues se que proviene de una gran chef.",
         next_angle,
       )
     })
