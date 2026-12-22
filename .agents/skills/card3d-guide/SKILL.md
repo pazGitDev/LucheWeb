@@ -19,21 +19,23 @@ description: >-
   - `add_digit`, `remove_digit`, `is_correct`, `next_angle` (`current +. pi`)
   - `main()` calls `show_intro(...)` -> `show_lock(...)` -> `start(image_url, back_text, next_angle)`
 - `src/fx_ffi.mjs` — Shared UI, audio, snow, and canvas helpers:
-  - `show_intro(pcText, mobileText, onStart)`: Fullscreen black tutorial screen with PC/mobile detection (`pointer: coarse` / UA); clicking/tapping unlocks Web Audio API, preloads WAVs, requests iOS motion permission, and fades into the room.
-  - `playSound(name)`: Low-latency Web Audio API playback from `docs/sounds/{tecla,aceptar,error}.wav` (gracefully silent if files are not added yet).
+  - `show_intro(pcText, mobileText, onStart)`: Fullscreen black tutorial screen with a 3D animated device preview (`WebGLRenderTarget` mini 3-wall room where every element shares the exact same uniform flat fill `#101016` and is differentiated solely by `#e8e4f3` outlines) above a compact bottom instruction text: desktop monitor with cursor sweeping left-to-right at random heights (PC) or tilting smartphone without cursor (mobile). Clicking/tapping unlocks Web Audio API, preloads WAVs, requests iOS motion permission, fades the tutorial to black with a brief loading spinner, disposes the tutorial WebGL context, mounts the room behind the curtain, and smoothly fades into the room.
+  - `playSound(name)`: Low-latency Web Audio API playback for `docs/sounds/{tecla,aceptar,error}.wav`.
+  - `startLoop(name, opts)` / `stopLoop(name, opts)`: Smooth fade-in/fade-out looping audio for `docs/sounds/{sala,tarjeta}.wav` (gracefully silent if files are absent).
+  - `makePolygonGeometry(points, depth, bevel)` / `makeQuadGeometry(points)`: Shared extruded/planar irregular polygon geometry builders with normalized `[0, 1]` UVs.
   - `createSnow(scene, opts)`: Shared soft-flake `THREE.Points` snowfall particle system.
   - `toTexture` / `wrapText`: Shared canvas helpers.
-- `src/lock_ffi.mjs` — Screen 1 (Christmas-themed 3D room, handwritten `Caveat` paper notes with crimson tape, burgundy/gold 3D keypad, LCD display, snow):
-  - Mouse horizontal + slight vertical movement (PC) and `deviceorientation` gyroscope (mobile) rotate camera yaw (`MAX_YAW` 60°), subtle vertical pitch (`MAX_PITCH` 7° on PC), and subtle lateral roll (`MAX_ROLL` 3.2° via `YXZ` rotation order).
+- `src/lock_ffi.mjs` — Screen 1 (Dark neutral room lit from below camera by a rotating "lava lamp" rig in purple, magenta, and pinkish-cyan, handwritten `Caveat` paper notes with crimson tape and subtle emissive readability, irregular orchid-plum & pastel-lavender 3D keypad with separated top display, 3 rose-gold connecting brackets, 4 protruding corner screws, 12 asymmetric polygon keys, snow, looping `sala.wav`):
+  - Mouse horizontal + slight vertical movement (PC) and `deviceorientation` gyroscope (mobile) rotate camera yaw (`MAX_YAW` 60°), subtle vertical pitch (`MAX_PITCH` 7° on PC), and subtle lateral roll (`MAX_ROLL` 3.2° via `YXZ` rotation order); `lavaRig.rotation.y` follows `yaw`.
   - Plays `tecla.wav` on key press, `aceptar.wav` on valid code, `error.wav` on invalid code.
   - Supports 3D raycasted clicks/taps and physical keyboard (`0-9`, `Backspace`, `Enter`).
-  - Auto-submits on 6 *incorrect* digits (3 red blinks + horizontal shake + clear). Correct code requires pressing `Enter` (`↵`), turns green, fades out, calls `cleanup()`, and invokes `onUnlock()`.
+  - Auto-submits on 6 *incorrect* digits (3 red blinks + horizontal shake + clear). Correct code requires pressing `Enter` (`↵`), turns green, fades out `sala.wav` and visuals, calls `cleanup()`, and invokes `onUnlock()`.
   - Append `?debug` to the URL to show a live sensor telemetry overlay (`isSecureContext`, `sensorEvents`, `alpha/beta/gamma`, `yaw`, `roll`).
-- `src/card_ffi.mjs` — Screen 2 (Christmas-themed floating 2:3 3D card with falling snow):
+- `src/card_ffi.mjs` — Screen 2 (Christmas-themed floating 2:3 3D card with falling snow and looping `tarjeta.wav`):
   - Renders front image (`docs/imagen.jpg` or URL) cropped like CSS `cover` inside a warm ivory/gold frame, and centered wrapped `back_text` on the back.
   - Clicking the card calls Gleam's `next_angle` (+180° / `π` rad) for smooth rotation.
 - `index.js` — esbuild entry point importing `main` from `./build/dev/javascript/card3d/card3d.mjs`.
-- `docs/` — **GitHub Pages publish directory** (`index.html` loading Google Font `Caveat`, `imagen.jpg`, `sounds/` for `tecla.wav`, `aceptar.wav`, `error.wav`, and generated `bundle.js`). **Do not rename `docs/`** unless also switching GitHub Pages from branch-based `/docs` deployment to a custom GitHub Actions workflow.
+- `docs/` — **GitHub Pages publish directory** (`index.html` loading Google Font `Caveat`, `imagen.jpg`, `sounds/` for `tecla.wav`, `aceptar.wav`, `error.wav`, `sala.wav`, `tarjeta.wav`, and generated `bundle.js`). **Do not rename `docs/`** unless also switching GitHub Pages from branch-based `/docs` deployment to a custom GitHub Actions workflow.
 
 ## Build, Serve & Deploy Commands
 

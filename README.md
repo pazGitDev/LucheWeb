@@ -8,16 +8,17 @@ Guía completa para instalar, entender, personalizar y publicar **card3d**, pens
 
 **card3d** es una página web interactiva en 3D con ambientación navideña compuesta por una pantalla inicial de bienvenida y dos escenas consecutivas:
 
-0. **Pantalla inicial — Tutorial en negro:** Antes de entrar en la habitación, aparece una pantalla negra con las instrucciones según el dispositivo:
-   - En **PC**: *"Mueve el mouse para ver a los lados y haz clic para interactuar"*
-   - En **móvil**: *"Mueve el teléfono para mirar a los lados y pulsa con el dedo para interactuar"*
-   Al hacer clic o tocar la pantalla se activa el audio, se solicita el permiso de movimiento en iOS y se revela la habitación.
-1. **Pantalla 1 — El cerrojo 3D navideño:** Apareces dentro de una habitación acogedora (paredes verde pino, suelo de madera cálida, luz cálida y nieve cayendo suavemente).
-   - En la pared del fondo hay un **teclado numérico 3D** (color burdeos con borde dorado, teclas marfil y Enter verde pino) y una pantallita que muestra los dígitos que vas escribiendo.
+0. **Pantalla inicial — Tutorial 3D en negro:** Antes de entrar en la habitación, aparece una pantalla negra con una vista previa animada en 3D arriba y un texto compacto en la parte inferior según el dispositivo:
+   - En **PC**: Muestra un monitor de escritorio 3D cuya pantalla contiene una mini habitación de 3 paredes (con todos los elementos del mismo color de relleno, diferenciados únicamente por su contorno) y un puntero moviéndose de izquierda a derecha a distintas alturas aleatorias mientras la vista gira, junto al texto *"Mueve el mouse para ver a los lados y haz clic para interactuar"*.
+   - En **móvil**: Muestra un teléfono 3D inclinándose de izquierda a derecha con la misma mini habitación de 3 paredes en su pantalla (sin cursor), junto al texto *"Mueve el teléfono para mirar a los lados y pulsa con el dedo para interactuar"*.
+   Al hacer clic o tocar la pantalla se activa el audio, se solicita el permiso de movimiento en iOS, aparece brevemente un icono de carga sobre el fondo negro mientras se prepara la escena y esta se revela con un desvanecimiento suave.
+1. **Pantalla 1 — El cerrojo 3D en sala oscura:** Apareces en una habitación prácticamente a oscuras con paredes neutras oscuras, nieve suave cayendo y una iluminación tipo **lámpara de lava a los pies de la cámara** (luces en tonos púrpura, magenta y celeste medio rosa que emergen desde abajo y siguen tu rotación).
+   - En la pared del fondo hay un **teclado numérico 3D de formas irregulares** (estética orquídea-ciruela y lavanda pastel con tornillos y soportes en oro rosa metálico) dividido en una pantallita superior conectada a un panel inferior con 12 teclas asimétricas.
    - En las paredes de la izquierda y la derecha cuelgan **dos papeles con letra manuscrita** (*Caveat*) y cinta roja con pistas o mensajes editables.
    - Puedes girar la cámara hacia los lados (con una ligera inclinación lateral natural): en computadora moviendo el ratón (horizontal y ligeramente vertical), y en móvil girando físicamente el teléfono (giroscopio).
+   - Mientras permaneces en la sala suena un audio ambiental en bucle (`sala.wav`).
    - Para desbloquear, hay que introducir la combinación secreta de 6 dígitos (por defecto **`250825`**) y pulsar **Enter** (`↵`).
-2. **Pantalla 2 — La tarjeta 3D:** Al desbloquear, aparece una tarjeta vertical (proporción `2:3`) con marco cálido y borde dorado flotando entre copos de nieve.
+2. **Pantalla 2 — La tarjeta 3D:** Al desbloquear, la música de la sala se desvanece, comienza el audio en bucle de la tarjeta (`tarjeta.wav`) y aparece una tarjeta vertical navideña (proporción `2:3`) con marco cálido y borde dorado flotando entre copos de nieve.
    - La **cara frontal** muestra una fotografía.
    - Al hacer clic o tocar la tarjeta, gira media vuelta sobre su **eje vertical** (como una puerta) y muestra la **cara trasera** con un texto personalizado. Cada clic la vuelve a girar 180°, siempre en el mismo sentido.
    - La tarjeta flota suavemente hacia arriba y abajo en bucle, y en computadora el cursor cambia a una "manita" al pasar por encima.
@@ -45,9 +46,9 @@ El proyecto combina dos mundos: uno que **piensa las reglas** y otro que **dibuj
 ### Flujo del programa paso a paso
 1. El navegador abre `docs/index.html`, carga la fuente manuscrita (*Caveat*) y ejecuta `docs/bundle.js`.
 2. `bundle.js` ejecuta la función `main()` escrita en Gleam (`src/card3d.gleam`).
-3. `main()` llama a `show_intro(...)` (en `src/fx_ffi.mjs`), que muestra la pantalla negra de tutorial según PC o móvil; al hacer clic o tocar, desbloquea el audio WAV y el permiso del giroscopio en iOS.
-4. Luego llama a `show_lock(...)` (en `src/lock_ffi.mjs`), que construye la habitación navideña 3D, los papeles manuscritos, la nieve y el teclado con sonidos.
-5. Cuando introduces la combinación correcta y pulsas Enter (`↵`), suena el audio de confirmación, la escena se desvanece, libera la memoria gráfica y llama a `start(...)` (en `src/card_ffi.mjs`), que muestra la tarjeta 3D con nieve.
+3. `main()` llama a `show_intro(...)` (en `src/fx_ffi.mjs`), que muestra la animación 3D del monitor o teléfono sobre el texto inferior en negro; al hacer clic o tocar, desbloquea el audio WAV y el permiso del giroscopio en iOS.
+4. Luego llama a `show_lock(...)` (en `src/lock_ffi.mjs`), que inicia `sala.wav` en bucle y construye la habitación oscura con la lámpara de lava bajo la cámara, los papeles manuscritos, la nieve y el teclado con sonidos.
+5. Cuando introduces la combinación correcta y pulsas Enter (`↵`), suena `aceptar.wav`, se desvanece `sala.wav`, libera la memoria gráfica y llama a `start(...)` (en `src/card_ffi.mjs`), que reproduce `tarjeta.wav` en bucle y muestra la tarjeta 3D navideña con nieve.
 
 ---
 
@@ -112,8 +113,8 @@ card3d/
 ├─ .agents/skills/         ← Contexto para asistentes de IA que trabajen en el repo
 ├─ src/
 │  ├─ card3d.gleam         ← Lógica principal, tutorial, textos y combinación (Gleam)
-│  ├─ fx_ffi.mjs           ← Pantalla negra inicial, motor de audio WAV y nieve
-│  ├─ lock_ffi.mjs         ← Pantalla 1: habitación navideña y teclado 3D (Three.js)
+│  ├─ fx_ffi.mjs           ← Tutorial 3D (monitor/teléfono), motor de audio WAV/bucles y nieve
+│  ├─ lock_ffi.mjs         ← Pantalla 1: sala oscura, lámpara de lava y teclado 3D (Three.js)
 │  └─ card_ffi.mjs         ← Pantalla 2: tarjeta 3D navideña (Three.js)
 └─ docs/                   ← Carpeta pública para GitHub Pages (¡no renombrar!)
    ├─ index.html           ← Página web que carga fuente Caveat y bundle.js
@@ -122,7 +123,9 @@ card3d/
    └─ sounds/              ← Carpeta donde guardar tus archivos de sonido .wav
       ├─ tecla.wav         ← Sonido al pulsar una tecla
       ├─ aceptar.wav       ← Sonido al acertar la combinación
-      └─ error.wav         ← Sonido al equivocarse de combinación
+      ├─ error.wav         ← Sonido al equivocarse de combinación
+      ├─ sala.wav          ← Sonido ambiental en bucle dentro de la sala
+      └─ tarjeta.wav       ← Sonido ambiental en bucle en la pantalla de la tarjeta
 ```
 
 > [!IMPORTANT]
@@ -165,7 +168,7 @@ Este comando compila el proyecto (`gleam build` + `esbuild`) y levanta un servid
 | Qué quieres cambiar | Dónde editar | Detalles |
 |---|---|---|
 | **Textos del tutorial inicial** | `src/card3d.gleam` → `pc_tutorial`, `mobile_tutorial` | Mensajes de la pantalla negra inicial para PC y móvil. |
-| **Sonidos (.wav)** | `docs/sounds/` | Guarda `tecla.wav` (al pulsar tecla), `aceptar.wav` (clave correcta) y `error.wav` (clave incorrecta). |
+| **Sonidos (.wav)** | `docs/sounds/` | Guarda `tecla.wav` (tecla), `aceptar.wav` (clave correcta), `error.wav` (error), `sala.wav` (bucle en la sala) y `tarjeta.wav` (bucle en la tarjeta). |
 | **Combinación secreta** | `src/card3d.gleam` → `secret` | Texto de 6 dígitos (ej. `"250825"`). Si cambias la cantidad de dígitos, ajusta también `max_digits` en `card3d.gleam` y `MAX_DIGITS` en `src/lock_ffi.mjs`. |
 | **Texto de los papeles** | `src/card3d.gleam` → `left_note`, `right_note` | Usa `\n` para saltos de línea. Caben unas 8–10 líneas cómodamente. |
 | **Foto de la tarjeta** | Copiar imagen a `docs/` y actualizar `start("imagen.jpg", ...)` en `src/card3d.gleam` | Acepta JPG, PNG o WebP (ideal ~`1000×1500 px`, proporción `2:3` y peso ligero). Se recorta automáticamente tipo `cover`. Evita espacios, tildes y mayúsculas en el nombre del archivo. Puedes usar subcarpetas como `"img/foto.jpg"`. |
@@ -182,7 +185,7 @@ Este comando compila el proyecto (`gleam build` + `esbuild`) y levanta un servid
 | **Tamaño del teclado 3D** | `src/lock_ffi.mjs` → `KEYPAD_SCALE` | `1` = tamaño original, `0.8` = 80%. |
 | **Posición de los papeles** | `src/lock_ffi.mjs` → `PAPER_Z` | Mayor valor = papeles más cerca de ti / hacia los bordes. |
 | **Altura de las paredes** | `src/lock_ffi.mjs` → `WALL_H` | Altura de la habitación 3D. |
-| **Forma y tacto de teclas** | `src/lock_ffi.mjs` → `KEY_RADIUS`, `KEY_TRAVEL` | Redondeo de las teclas y cuánto se hunden al pulsarlas. |
+| **Forma y tacto de teclas** | `src/lock_ffi.mjs` → `KEY_POLYS`, `KEY_TRAVEL` | Vértices de los polígonos irregulares de cada tecla y cuánto se hunden al pulsarlas. |
 | **Giro e inclinación de cámara** | `src/lock_ffi.mjs` → `MAX_YAW`, `MAX_PITCH`, `MAX_ROLL` | Límites de giro horizontal, vertical en PC e inclinación lateral suave al mirar a los lados. |
 | **Sensibilidad en móvil** | `src/lock_ffi.mjs` → `PHONE_SENSITIVITY` | Mayor valor = necesitas girar menos el teléfono para mirar a los lados. |
 | **Sentido de giro en móvil** | `src/lock_ffi.mjs` → `PHONE_DIRECTION` | Cámbialo a `-1` si en el móvil gira al revés. |

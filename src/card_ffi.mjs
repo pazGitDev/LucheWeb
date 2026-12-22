@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createSnow, toTexture, wrapText } from "./fx_ffi.mjs";
+import { createSnow, startLoop, toTexture, wrapText } from "./fx_ffi.mjs";
 
 const CARD_W = 2;
 const CARD_H = 3;
@@ -91,6 +91,8 @@ export function start(imageUrl, backText, nextAngle) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x13221a);
+
+  startLoop("tarjeta", { volume: 0.45, fadeIn: 0.9 });
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
 
