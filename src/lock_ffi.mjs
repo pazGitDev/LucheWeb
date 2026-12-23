@@ -4,6 +4,7 @@ import {
   CREAM_HEX,
   KEYPAD,
   circlePoints,
+  createSnow,
   getImage,
   isMobileDevice,
   makePolygonGeometry,
@@ -14,7 +15,6 @@ import {
   startLoop,
   stopLoop,
   toTexture,
-  unlockAudio,
 } from "./fx_ffi.mjs";
 
 // ================= AJUSTES (puedes tocarlos) =================
@@ -169,6 +169,16 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
   camera.position.set(0, 0, 6.5);
   camera.rotation.order = "YXZ";
 
+  // ---------- Nieve (deja de generarse al ingresar la combinación correcta) ----------
+  const snow = createSnow(scene, {
+    areaX: 11,
+    areaY: 8.5,
+    minZ: 0.4,
+    maxZ: 6.2,
+    size: 0.14,
+    opacity: 0.85,
+  });
+
   // ---------- "Lámpara de lava" a los pies de la cámara (solo 3 luces) ----------
   const lavaRig = new THREE.Group();
   lavaRig.position.copy(camera.position);
@@ -242,7 +252,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     mesh.position.set(localX, ART_Y, 0.012);
     group.add(mesh);
   }
-  // En la pared izquierda el eje local X apunta hacia -Z; en la derecha, hacia +Z
   addArt(roomLeft, leftArt, SIDE_Z - ART_Z);
   addArt(roomRight, rightArt, ART_Z - SIDE_Z);
 
@@ -297,7 +306,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     let k = 0;
     for (const s of strands) {
       for (let i = 0; i < s.n; i++, k++) {
-        // Parpadeo suave con efecto "persecución" entre bombillas
         const b = 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(now * 1.9 + (k % 4) * 1.6 + k * 0.35));
         s.col[i * 3] = s.base[i * 3] * b;
         s.col[i * 3 + 1] = s.base[i * 3 + 1] * b;
@@ -307,7 +315,7 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     }
   }
 
-  // ---------- Teclado 3D (diseño nuevo) ----------
+  // ---------- Teclado 3D ----------
   const K = KEYPAD;
   const keypad = new THREE.Group();
   keypad.scale.setScalar(KEYPAD_SCALE);
@@ -323,7 +331,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     });
   }
 
-  // Panel principal (degradado rosa → morado)
   const panelTex = own(
     gradientTexture(256, 256, [0, 256, 256, 0], [
       [0, "#d572b6"],
@@ -360,7 +367,7 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     keypad.add(post);
   }
 
-  // Carcasa superior inclinada + pantalla de dígitos
+  // Carcasa superior inclinada + pantalla de dígitos (más separada del panel inferior)
   const housing = new THREE.Group();
   housing.position.set(0, K.housingY, 0);
   housing.rotation.z = 0.045;
@@ -423,7 +430,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
       const mesh = new THREE.Mesh(keyGeo, [frontMat, sideMat]);
       mesh.position.set(K.colX[c], K.rowY[r], baseZ);
 
-      // Halo de luz sobre el panel cuando la tecla está encendida
       const halo = new THREE.Mesh(
         haloGeo,
         new THREE.MeshBasicMaterial({
@@ -446,7 +452,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     });
   });
 
-  // Inicia el sonido en bucle de la sala
   startLoop("sala", { volume: 0.45, fadeIn: 0.8 });
 
   // ---------- Lógica de la combinación ----------
@@ -457,8 +462,7 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
 
   function press(key) {
     if (busy) return;
-    unlockAudio();
-    playSound("tecla", { vary: 0.06 }); // pitch con variación aleatoria leve
+    playSound("tecla", { vary: 0.06 });
 
     if (key === "back") value = removeDigit(value);
     else if (key === "enter") {
@@ -467,20 +471,19 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     } else value = addDigit(value, key);
 
     drawDisplay(value);
-    // Si se llenan los 6 dígitos y son incorrectos, se detecta solo
     if (value.length === MAX_DIGITS && !isCorrect(value)) submit();
   }
 
   function submit() {
     busy = true;
     if (isCorrect(value)) {
+      snow.setSpawning(false);
       drawDisplay(value, "ok");
       setTimeout(() => playSound("aceptar"), 85);
       setTimeout(unlock, 700);
     } else {
       setTimeout(() => playSound("error"), 85);
       shakeEnd = clock.elapsedTime + 0.4;
-      // 3 parpadeos rojos (cada uno: 250 ms encendido + 250 ms apagado) y se vacía
       let step = 0;
       const blink = () => {
         if (step >= 6) {
@@ -497,7 +500,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     }
   }
 
-  // Transición: la pantalla se vuelve crema, la pared del fondo sube y las laterales se alejan
   let unlocking = false;
   let unlockT0 = 0;
   function unlock() {
@@ -542,13 +544,12 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
 
   function onPointerMove(e) {
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) moved = true;
-    // Solo el ratón mueve la cámara en PC. En móvil lo hace el giroscopio.
     if (e.pointerType === "mouse") {
       const nx = (e.clientX / window.innerWidth) * 2 - 1;
       const ny = (e.clientY / window.innerHeight) * 2 - 1;
-      targetYaw = -nx * MAX_YAW;     // ratón a la izquierda → cámara a la izquierda
-      targetPitch = -ny * MAX_PITCH; // ratón arriba → ligera mirada hacia arriba
-      dom.style.cursor = keyAt(e) ? "pointer" : "default"; // manita solo al pasar sobre una tecla
+      targetYaw = -nx * MAX_YAW;
+      targetPitch = -ny * MAX_PITCH;
+      dom.style.cursor = keyAt(e) ? "pointer" : "default";
     }
   }
 
@@ -565,7 +566,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
   dom.addEventListener("pointercancel", onPointerCancel);
 
   // ---------- Interacción: giro del teléfono ----------
-  // Panel de diagnóstico: solo aparece si abres la web con ?debug al final
   const debugEl = new URLSearchParams(location.search).has("debug")
     ? document.createElement("div")
     : null;
@@ -579,13 +579,12 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
   let lastOri = null;
   let heading0 = null;
 
-  // Hacia dónde apunta la parte trasera del móvil (en el plano horizontal)
   function headingOf(e) {
     const d = Math.PI / 180;
     const a = e.alpha * d, b = e.beta * d, g = e.gamma * d;
     const vx = -Math.cos(a) * Math.sin(g) - Math.sin(a) * Math.sin(b) * Math.cos(g);
     const vy = -Math.sin(a) * Math.sin(g) + Math.cos(a) * Math.sin(b) * Math.cos(g);
-    if (Math.hypot(vx, vy) < 0.15) return null; // móvil casi plano: lectura poco fiable
+    if (Math.hypot(vx, vy) < 0.15) return null;
     return Math.atan2(vx, vy);
   }
 
@@ -595,9 +594,9 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     if (e.alpha == null || e.beta == null || e.gamma == null) return;
     const h = headingOf(e);
     if (h === null) return;
-    if (heading0 === null) heading0 = h; // la primera posición es el "centro"
+    if (heading0 === null) heading0 = h;
     let diff = h - heading0;
-    diff = Math.atan2(Math.sin(diff), Math.cos(diff)); // normaliza a -180°..180°
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     targetYaw = clamp(-diff * PHONE_SENSITIVITY * PHONE_DIRECTION);
     targetPitch = 0;
   }
@@ -624,7 +623,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     const w = window.innerWidth, h = window.innerHeight;
     renderer.setSize(w, h);
     camera.aspect = w / h;
-    // En pantallas estrechas (móvil vertical) ampliamos el campo de visión
     const minAspect = 0.6;
     const half = Math.tan(THREE.MathUtils.degToRad(25));
     camera.fov = camera.aspect < minAspect
@@ -651,7 +649,6 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     roll += (targetRoll - roll) * SMOOTH;
     camera.rotation.set(pitch, yaw, roll, "YXZ");
 
-    // La lámpara de lava sigue el giro de la cámara desde los pies del jugador
     lavaRig.rotation.y = yaw;
 
     blobMagenta.position.x = Math.cos(now * 0.55) * 0.72;
@@ -666,6 +663,7 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     lavaBeam.color.lerpColors(COL_PURPURA, COL_MAGENTA, 0.5 + 0.5 * Math.sin(now * 0.5));
 
     updateBulbs(now);
+    snow.update(dt, now);
 
     // Teclas: se hunden y se iluminan como si tuvieran un LED dentro
     for (const k of keyMeshes) {
@@ -699,11 +697,11 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     if (unlocking) {
       const u = Math.min((now - unlockT0) / UNLOCK_TIME, 1);
       const e = easeInOut(u);
-      roomBack.position.y = e * (WALL_H / 2 + 7);        // la pared del fondo sube
-      roomLeft.position.x = -BACK_W / 2 - e * 16;        // las laterales se alejan
+      roomBack.position.y = e * (WALL_H / 2 + 7);
+      roomLeft.position.x = -BACK_W / 2 - e * 16;
       roomRight.position.x = BACK_W / 2 + e * 16;
       const mix = THREE.MathUtils.smoothstep(u, 0.05, 0.9);
-      scene.background.copy(BG_DARK).lerp(BG_CREAM, mix); // el fondo se vuelve crema
+      scene.background.copy(BG_DARK).lerp(BG_CREAM, mix);
       if (u >= 1) {
         finish();
         return;
@@ -734,6 +732,7 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
     dom.removeEventListener("pointerup", onPointerUp);
     dom.removeEventListener("pointercancel", onPointerCancel);
     if (debugEl) debugEl.remove();
+    snow.dispose();
     scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {

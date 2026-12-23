@@ -28,10 +28,10 @@ const MAGENTA_LIGHT = "#d56aae";
 const CORNER_SIZE = 210;         // tamaño de las esquinas triangulares
 
 const GIFT_RED = 0xd2232a;
-const GIFT_RIBBON = 0xb53e8b;    // cinta y moño (magenta)
+const GIFT_RIBBON = 0xb53e8b;    // cinta y moño (magenta satinado)
 
 const FRONT_CAPTION_SIZE = 46;   // texto pequeño de la cara delantera
-const BACK_TEXT_SIZE = 50;       // mensaje de la cara trasera (antes 60)
+const BACK_TEXT_SIZE = 50;       // mensaje de la cara trasera
 const BACK_SUBTEXT_SIZE = 34;    // línea más pequeña bajo el mensaje
 
 const HOLO_STRENGTH = 1.0;       // intensidad del brillo holográfico (0 = apagado)
@@ -65,7 +65,6 @@ function paintCardFrame(ctx) {
   return { x, y, w, h };
 }
 
-// Triángulos magenta en las 4 esquinas
 function paintCorners(ctx) {
   const L = CORNER_SIZE;
   const corners = [
@@ -90,7 +89,6 @@ function paintCorners(ctx) {
     ctx.closePath();
     ctx.fill();
 
-    // Filo dorado paralelo a la hipotenusa
     ctx.strokeStyle = "rgba(255, 230, 170, 0.9)";
     ctx.lineWidth = 5;
     ctx.beginPath();
@@ -101,13 +99,12 @@ function paintCorners(ctx) {
   }
 }
 
-// Cara delantera: marco + imagen (tipo "cover") + texto pequeño abajo
 function frontTexture(imageUrl, caption) {
   const canvas = makeCanvas();
   const ctx = canvas.getContext("2d");
   const { x, y, w, h } = paintCardFrame(ctx);
 
-  const img = getImage(imageUrl); // ya precargada: se dibuja al instante, sin parpadeos
+  const img = getImage(imageUrl);
   if (img) {
     const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
     const sw = w / scale;
@@ -122,7 +119,6 @@ function frontTexture(imageUrl, caption) {
     ctx.fillText("Imagen aquí", TEX_W / 2, TEX_H / 2);
   }
 
-  // Texto pequeño en la parte inferior, dentro de la tarjeta
   if (caption) {
     const scrimH = 260;
     const grad = ctx.createLinearGradient(0, y + h - scrimH, 0, y + h);
@@ -145,7 +141,6 @@ function frontTexture(imageUrl, caption) {
   return toTexture(canvas, 8);
 }
 
-// Cara trasera: mensaje centrado + línea más pequeña debajo
 function backTexture(text, subtext) {
   const canvas = makeCanvas();
   const ctx = canvas.getContext("2d");
@@ -153,10 +148,9 @@ function backTexture(text, subtext) {
 
   const maxW = w - 160;
   const areaTop = y + 150;
-  const areaBottom = y + h - 330; // deja sitio a la línea pequeña
+  const areaBottom = y + h - 330;
   const maxH = areaBottom - areaTop;
 
-  // Si el mensaje es muy largo, reduce el tamaño de letra hasta que quepa
   let size = BACK_TEXT_SIZE;
   let lines;
   let lh;
@@ -175,7 +169,6 @@ function backTexture(text, subtext) {
   lines.forEach((l, i) => ctx.fillText(l, TEX_W / 2, startY + i * lh));
 
   if (subtext) {
-    // Pequeño adorno + línea de texto aún más pequeña
     const lineY = y + h - 250;
     ctx.strokeStyle = GOLD_BORDER;
     ctx.lineWidth = 3;
@@ -231,7 +224,6 @@ function holoMaterial(texture) {
       void main() {
         vec4 base = texture2D(uMap, vUv);
 
-        // Bandas de arcoíris que se desplazan con el giro, el puntero y el tiempo
         float shift = uTilt * 0.3 + uPointer.x * 0.35 + uPointer.y * 0.2 + uTime * 0.045;
         float band = vUv.x * 0.85 + vUv.y * 1.25 + shift;
         vec3 rainbow = hsv2rgb(vec3(fract(band), 0.6, 1.0));
@@ -240,12 +232,10 @@ function holoMaterial(texture) {
 
         vec3 col = 1.0 - (1.0 - base.rgb) * (1.0 - rainbow * foil * 0.9);
 
-        // Destello diagonal que barre la tarjeta
         float s = fract(vUv.x * 0.55 + vUv.y * 0.45 - uTime * 0.16 + uPointer.x * 0.3);
         float sweep = smoothstep(0.0, 0.08, s) * (1.0 - smoothstep(0.08, 0.22, s));
         col += vec3(1.0, 0.97, 0.9) * sweep * 0.26 * uStrength;
 
-        // Purpurina
         vec2 cell = floor(vUv * vec2(150.0, 225.0));
         float r = hash(cell);
         float tw = 0.5 + 0.5 * sin(uTime * (2.0 + r * 5.0) + r * 40.0 + uTilt * 4.0);
@@ -259,12 +249,111 @@ function holoMaterial(texture) {
   });
 }
 
-// ================= Regalo =================
+// ================= Regalo y moño de cinta satinada =================
+/** Crea un lazo hueco y suave de cinta satinada (doble cara), inclinado hacia arriba y afuera. */
+function makeRibbonLoopGeometry(side = 1) {
+  const segs = 36;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const t = u * Math.PI * 2;
+
+    // Contorno en gota abierta que nace y vuelve al nudo central
+    const x = side * (0.04 + 0.72 * Math.pow(Math.sin(t * 0.5), 0.82));
+    const y = 0.04 + 0.24 * Math.sin(t * 0.5) + 0.22 * Math.sin(t);
+    const z = 0.03 + 0.14 * Math.sin(t * 0.5);
+
+    // Ancho de la cinta: angosto en el nudo, más ancho en el arco exterior
+    const halfW = 0.055 + 0.125 * Math.pow(Math.sin(u * Math.PI), 0.75);
+
+    // Ligera torsión para que la luz satinada cree reflejos como en una cinta real
+    const tilt = 0.28 + 0.35 * Math.cos(t * 0.5);
+    const wy = Math.cos(tilt) * halfW * 0.22;
+    const wz = Math.cos(tilt) * halfW;
+
+    positions.push(x, y - wy, z - wz);
+    positions.push(x, y + wy, z + wz);
+    uvs.push(u, 0, u, 1);
+
+    if (i < segs) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Crea una cola plana que cae por delante de la tapa con corte en "V" (cola de golondrina). */
+function makeRibbonTailGeometry(side = 1) {
+  const segs = 12;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+
+    // Trayectoria suave hacia afuera y abajo, siempre por delante de la tapa (z > 0.96)
+    const cx = side * (0.1 + u * 0.42);
+    const cy = 0.0 - u * 0.48;
+    const cz = 0.97 + Math.sin(u * Math.PI) * 0.05;
+
+    const halfW = 0.1 + u * 0.05;
+    // Dirección perpendicular en el plano XY para que la cinta gire con la curva
+    const angle = side * (0.18 + u * 0.28);
+    const dx = Math.cos(angle) * halfW;
+    const dy = Math.sin(angle) * halfW;
+
+    // Tres puntos por fila (izq, centro, der) para poder formar el corte en "V" al final
+    const notch = u === 1 ? 0.14 : 0;
+    const nx = -Math.sin(angle) * notch * side;
+    const ny = Math.cos(angle) * notch;
+
+    positions.push(cx - dx, cy - dy, cz);
+    positions.push(cx + nx, cy + ny, cz + 0.01);
+    positions.push(cx + dx, cy + dy, cz);
+
+    uvs.push(0, u, 0.5, u, 1, u);
+
+    if (i < segs) {
+      const a = i * 3;
+      const b = a + 3;
+      indices.push(a, a + 1, b, a + 1, b + 1, b);
+      indices.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildGift() {
   const g = new THREE.Group();
   const boxMat = new THREE.MeshLambertMaterial({ color: GIFT_RED });
   const lidMat = new THREE.MeshLambertMaterial({ color: 0xe02a32 });
-  const ribbonMat = new THREE.MeshLambertMaterial({ color: GIFT_RIBBON });
+
+  /// Cinta magenta satinada y más luminosa
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: GIFT_RIBBON,
+    emissive: 0x3f0e30,
+    emissiveIntensity: 0.28,
+    roughness: 0.22,
+    metalness: 0.45,
+    side: THREE.DoubleSide,
+  });
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.25, 1.7), boxMat);
   body.position.y = -0.35;
@@ -285,19 +374,32 @@ function buildGift() {
     g.add(m);
   }
 
-  // Moño: dos lazos y un nudo
-  const loopGeo = new THREE.TorusGeometry(0.3, 0.095, 10, 24);
-  const loopL = new THREE.Mesh(loopGeo, ribbonMat);
-  loopL.position.set(-0.36, 0.95, 0);
-  loopL.rotation.z = 0.55;
-  loopL.scale.y = 1.3;
-  const loopR = new THREE.Mesh(loopGeo, ribbonMat);
-  loopR.position.set(0.36, 0.95, 0);
-  loopR.rotation.z = -0.55;
-  loopR.scale.y = 1.3;
-  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), ribbonMat);
-  knot.position.set(0, 0.84, 0);
-  g.add(loopL, loopR, knot);
+  // Moño: lazos erguidos y huecos, nudo redondeado y colas en "V" al frente
+  const bow = new THREE.Group();
+  bow.position.set(0, 0.66, 0.0);
+
+  const loopL = new THREE.Mesh(makeRibbonLoopGeometry(-1), ribbonMat);
+  loopL.rotation.set(0.08, 0.06, 0.08);
+  const loopR = new THREE.Mesh(makeRibbonLoopGeometry(1), ribbonMat);
+  loopR.rotation.set(0.08, -0.06, -0.08);
+
+  const knot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.14, 0.24, 20),
+    ribbonMat,
+  );
+  knot.rotation.z = Math.PI / 2;
+  knot.scale.set(0.95, 1.0, 1.15);
+  knot.position.set(0, 0.09, 0.08);
+
+  bow.add(loopL, loopR, knot);
+  g.add(bow);
+
+  // Colas en "V" pegadas al frente de la tapa
+  const tailL = new THREE.Mesh(makeRibbonTailGeometry(-1), ribbonMat);
+  tailL.position.y = 0.66;
+  const tailR = new THREE.Mesh(makeRibbonTailGeometry(1), ribbonMat);
+  tailR.position.y = 0.66;
+  g.add(tailL, tailR);
 
   return g;
 }
@@ -349,7 +451,6 @@ function starTexture() {
   grad.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
-  // Destello en cruz
   ctx.fillStyle = "rgba(255,255,255,0.95)";
   ctx.beginPath();
   ctx.moveTo(32, 2);
@@ -365,9 +466,9 @@ function starTexture() {
   return toTexture(c, 1);
 }
 
-// ================= Confeti =================
+// ================= Confeti (expulsión radial en todas las direcciones) =================
 function createConfetti(scene, origin) {
-  const N = isMobileDevice() ? 110 : 170;
+  const N = isMobileDevice() ? 120 : 185;
   const COLORS = [0xb53e8b, 0xf2b705, 0xe63946, 0x2ec4b6, 0x5b8def, 0xff8fab, 0xff7a1a];
   const geo = new THREE.PlaneGeometry(0.15, 0.09);
   const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
@@ -379,13 +480,18 @@ function createConfetti(scene, origin) {
   for (let i = 0; i < N; i++) {
     col.setHex(COLORS[i % COLORS.length]);
     mesh.setColorAt(i, col);
-    const a = Math.random() * Math.PI * 2;
-    const sp = 2.5 + Math.random() * 5.5;
+
+    // Dirección aleatoria en 360° (arriba, abajo y a los lados)
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    const sp = 3.2 + Math.random() * 5.8;
+    const sinPhi = Math.sin(phi);
+
     parts.push({
       x: origin.x, y: origin.y, z: origin.z,
-      vx: Math.cos(a) * sp * 0.9,
-      vy: 3 + Math.random() * 6.5,
-      vz: Math.sin(a) * sp * 0.6 + 1.0,
+      vx: sinPhi * Math.cos(theta) * sp,
+      vy: Math.cos(phi) * sp,
+      vz: sinPhi * Math.sin(theta) * sp * 0.65 + 0.5,
       rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
       sx: (Math.random() - 0.5) * 14, sy: (Math.random() - 0.5) * 14, sz: (Math.random() - 0.5) * 14,
       ph: Math.random() * 6.28,
@@ -401,12 +507,12 @@ function createConfetti(scene, origin) {
     done: false,
     update(dt) {
       age += dt;
-      const drag = Math.max(0, 1 - 1.1 * dt);
+      const drag = Math.max(0, 1 - 1.15 * dt);
       for (let i = 0; i < N; i++) {
         const p = parts[i];
-        p.vy -= 9 * dt;
+        p.vy -= 4.2 * dt; // gravedad más suave para que el estallido radial se aprecie
         p.vx *= drag; p.vy *= drag; p.vz *= drag;
-        p.x += (p.vx + Math.sin(age * 6 + p.ph) * 0.6) * dt;
+        p.x += (p.vx + Math.sin(age * 6 + p.ph) * 0.45) * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
         p.rx += p.sx * dt; p.ry += p.sy * dt; p.rz += p.sz * dt;
@@ -464,6 +570,7 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
   const gift = buildGift();
   const giftRoot = new THREE.Group();
   giftRoot.position.y = -0.2;
+  giftRoot.rotation.x = 0.10;
   giftRoot.add(gift);
   scene.add(giftRoot);
 
@@ -500,7 +607,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
   card.visible = false;
   scene.add(card);
 
-  // Halo y brillos alrededor de la tarjeta
   const haloTex = softGlowTexture("rgba(255,205,235,0.95)", "rgba(255,215,150,0.45)");
   const halo = new THREE.Mesh(
     new THREE.PlaneGeometry(6.6, 7.6),
@@ -534,7 +640,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
     sparkleGroups.push({ pts, mat, phase: gi * 2.1 });
   });
 
-  // ---------- Fogonazo de la explosión ----------
   const flash = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({
@@ -555,7 +660,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
     const aspect = w / h;
     renderer.setSize(w, h);
     camera.aspect = aspect;
-    // En pantallas estrechas (móvil) alejamos la cámara para que quepa la tarjeta
     camera.position.z = 6.5 * Math.max(1, 0.7 / aspect);
     camera.updateProjectionMatrix();
   }
@@ -573,11 +677,11 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
     return raycaster.intersectObject(object, true).length > 0;
   }
 
-  let stage = "gift"; // gift → opening → card
+  let stage = "gift";
   let openT0 = 0;
   let cardT0 = 0;
   let confetti = null;
-  let target = 0; // ángulo objetivo de la tarjeta (lo calcula Gleam)
+  let target = 0;
 
   const giftHint = makeHint(giftHintText);
   giftHint.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, fill: "forwards" });
@@ -602,7 +706,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
 
   function showFlipHint() {
     const hint = makeHint(flipHintText);
-    // Parpadea 3 veces y desaparece
     hint.animate(
       [{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }],
       { duration: 1300, iterations: 3 },
@@ -639,12 +742,10 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
 
-    // --- Regalo ---
     if (stage !== "card") {
       rays.rotation.z += dt * 0.18;
 
       if (stage === "gift") {
-        // Entrada con rebote + saltito sutil de vez en cuando
         const enter = easeOutElastic(clamp01(t / 0.9));
         const cycle = 1.9;
         const u = (t % cycle) / cycle;
@@ -663,7 +764,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
         gift.rotation.z = Math.sin(t * 3.2) * 0.02 * (hop > 0 ? 1 : 0);
         giftGlow.material.opacity = 0.75 + Math.sin(t * 2.4) * 0.15;
       } else {
-        // Abriendo: se hincha un instante y estalla
         const a = t - openT0;
         if (a < 0.16) {
           const s = 1 + (a / 0.16) * 0.22;
@@ -682,7 +782,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
       }
     }
 
-    // Rayos y brillo del regalo se desvanecen al abrirlo
     if (stage === "card") {
       const k = clamp01(1 - (t - cardT0 + 0.1) / 0.6);
       rays.material.opacity = 0.8 * k;
@@ -694,7 +793,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
         rays.rotation.z += dt * 0.3;
       }
 
-      // Fogonazo
       const f = clamp01((t - cardT0 + 0.1) / 0.55);
       if (f < 1) {
         flash.scale.setScalar(1 + f * 7);
@@ -703,7 +801,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
         flash.visible = false;
       }
 
-      // Aparición de la tarjeta con rebote
       const a = t - cardT0;
       if (a > 0) {
         if (!card.visible) {
@@ -715,11 +812,10 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
         card.scale.setScalar(Math.max(0.0001, appear));
         const settle = clamp01(a / 1.1);
 
-        card.rotation.y += (target - card.rotation.y) * 0.08; // giro suave
-        card.position.y = Math.sin(t * 1.2) * 0.12;           // flotación
+        card.rotation.y += (target - card.rotation.y) * 0.08;
+        card.position.y = Math.sin(t * 1.2) * 0.12;
         card.rotation.x = Math.sin(t * 0.8) * 0.04;
 
-        // Brillo holográfico: reacciona al giro, al puntero y al tiempo
         holoPointer.lerp(pointerNorm, 0.06);
         for (const m of [frontMat, backMat]) {
           m.uniforms.uTime.value = t;
@@ -727,7 +823,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
           m.uniforms.uPointer.value.copy(holoPointer);
         }
 
-        // Halo y destellos alrededor
         halo.position.y = card.position.y;
         halo.scale.setScalar(0.85 + 0.15 * appear);
         halo.material.opacity = settle * (0.55 + Math.sin(t * 1.7) * 0.12);
@@ -743,7 +838,6 @@ export function start(imageUrl, frontCaption, backText, backSubtext, giftHintTex
 
     if (confetti && !confetti.done) confetti.update(dt);
 
-    // Cursor de manita sobre el regalo o la tarjeta
     if (lastPointer) {
       const over =
         (stage === "gift" && hits(lastPointer, giftHit)) ||

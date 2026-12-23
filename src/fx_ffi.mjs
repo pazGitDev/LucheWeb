@@ -16,7 +16,9 @@ const SOUND_URLS = {
   voltear: "sounds/voltear.wav",
 };
 
-const DEVICE_SCALE = 0.84;   // tamaño del móvil / monitor del tutorial (1 = tamaño anterior)
+const TRIM_SILENCE_SOUNDS = new Set(["tecla", "aceptar", "error", "confeti", "voltear"]);
+
+const DEVICE_SCALE = 0.98;   // tamaño del móvil / monitor del tutorial
 const MIN_LOADER_MS = 2000;  // tiempo mínimo que se ve el corazón de carga
 
 const MINI_FILL_HEX = "#101016";
@@ -25,18 +27,18 @@ const MINI_EDGE_HEX = "#e8e4f3";
 // Medidas del teclado 3D (las usan la sala y la miniatura del tutorial)
 export const KEYPAD = {
   panelW: 3.2, panelH: 3.72, panelR: 0.34,
-  housingW: 2.66, housingH: 1.14, housingR: 0.36, housingY: 2.58,
+  housingW: 2.66, housingH: 1.14, housingR: 0.36, housingY: 2.92,
   screenW: 2.38, screenH: 0.7, screenR: 0.35,
   connectors: [
     { x: -0.65, w: 0.48 },
     { x: 0.21, w: 0.37 },
     { x: 0.63, w: 0.23 },
   ],
-  connY: 1.93, connH: 0.34,
+  connY: 2.09, connH: 0.66,
   colX: [-0.98, -0.03, 0.95],
   rowY: [1.2, 0.4, -0.38, -1.21],
   keyR: 0.335,
-  centerY: 0.645, // centro vertical del conjunto completo
+  centerY: 0.82, // centro vertical del conjunto completo
 };
 
 let audioCtx = null;
@@ -117,6 +119,33 @@ export function getImage(url) {
 }
 
 // ================= Audio =================
+/** Recorta el silencio inicial de un efecto para que suene al instante. */
+function trimLeadingSilence(ctx, buffer, threshold = 0.015) {
+  const chCount = buffer.numberOfChannels;
+  const len = buffer.length;
+  let start = len;
+
+  for (let c = 0; c < chCount; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < Math.min(start, len); i++) {
+      if (Math.abs(data[i]) > threshold) {
+        start = i;
+        break;
+      }
+    }
+  }
+
+  // Si no hay silencio inicial apreciable (< 5 ms), deja el buffer tal cual
+  if (start <= Math.floor(buffer.sampleRate * 0.005) || start >= len) return buffer;
+
+  const newLen = len - start;
+  const out = ctx.createBuffer(chCount, newLen, buffer.sampleRate);
+  for (let c = 0; c < chCount; c++) {
+    out.getChannelData(c).set(buffer.getChannelData(c).subarray(start));
+  }
+  return out;
+}
+
 function beginLoopFromBuffer(name, buf, { volume = 0.45, fadeIn = 0.8 } = {}) {
   if (!audioCtx || activeLoops[name]) return;
   try {
@@ -130,7 +159,7 @@ function beginLoopFromBuffer(name, buf, { volume = 0.45, fadeIn = 0.8 } = {}) {
     src.buffer = buf;
     src.loop = true;
     src.connect(gain);
-    src.start(0);
+    src.start(now);
 
     activeLoops[name] = { src, gain };
   } catch {
@@ -144,7 +173,13 @@ function beginLoopFromBuffer(name, buf, { volume = 0.45, fadeIn = 0.8 } = {}) {
 export function unlockAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
-  if (!audioCtx) audioCtx = new AC();
+  if (!audioCtx) {
+    try {
+      audioCtx = new AC({ latencyHint: "interactive" });
+    } catch {
+      audioCtx = new AC();
+    }
+  }
   if (audioCtx.state === "suspended") {
     audioCtx.resume().catch(() => { });
   }
@@ -158,9 +193,11 @@ export function unlockAudio() {
         .then((arr) => (arr ? audioCtx.decodeAudioData(arr) : null))
         .then((buf) => {
           if (!buf) return;
-          soundBuffers[name] = buf;
+          soundBuffers[name] = TRIM_SILENCE_SOUNDS.has(name)
+            ? trimLeadingSilence(audioCtx, buf)
+            : buf;
           if (desiredLoops[name] && !activeLoops[name]) {
-            beginLoopFromBuffer(name, buf, desiredLoops[name]);
+            beginLoopFromBuffer(name, soundBuffers[name], desiredLoops[name]);
           }
         })
         .catch(() => { }),
@@ -174,7 +211,8 @@ export function soundsReady() {
 }
 
 /**
- * Reproduce un efecto. `vary` = variación aleatoria del pitch (0.05 = ±5 %).
+ * Reproduce un efecto al instante (permite múltiples superpuestos si se pulsa rápido).
+ * `vary` = variación aleatoria del pitch (0.05 = ±5 %).
  */
 export function playSound(name, { vary = 0 } = {}) {
   if (!audioCtx) return;
@@ -188,7 +226,14 @@ export function playSound(name, { vary = 0 } = {}) {
     src.buffer = buf;
     if (vary > 0) src.playbackRate.value = 1 + (Math.random() * 2 - 1) * vary;
     src.connect(audioCtx.destination);
-    src.start(0);
+    src.onended = () => {
+      try {
+        src.disconnect();
+      } catch {
+        // Ignora
+      }
+    };
+    src.start(audioCtx.currentTime);
   } catch {
     // Ignora fallos puntuales de reproducción
   }
@@ -254,6 +299,106 @@ export function requestMotionPermission() {
         motionAsked = false;
       });
   }
+}
+
+// ================= Nieve compartida =================
+function makeSnowTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.45, "rgba(240,244,255,0.75)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return toTexture(c, 1);
+}
+
+/**
+ * Sistema de nieve suave con THREE.Points.
+ * Permite llamar a `setSpawning(false)` para dejar de generar nuevos copos.
+ */
+export function createSnow(scene, opts = {}) {
+  const {
+    count = isMobileDevice() ? 140 : 220,
+    areaX = 11,
+    areaY = 9,
+    minZ = 0.4,
+    maxZ = 6.2,
+    speedMin = 0.45,
+    speedMax = 1.05,
+    size = 0.14,
+    opacity = 0.85,
+  } = opts;
+
+  const pos = new Float32Array(count * 3);
+  const vel = new Float32Array(count);
+  const drift = new Float32Array(count);
+  const phase = new Float32Array(count);
+  const active = new Uint8Array(count);
+
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * areaX;
+    pos[i * 3 + 1] = (Math.random() - 0.5) * areaY;
+    pos[i * 3 + 2] = minZ + Math.random() * (maxZ - minZ);
+    vel[i] = speedMin + Math.random() * (speedMax - speedMin);
+    drift[i] = 0.25 + Math.random() * 0.45;
+    phase[i] = Math.random() * Math.PI * 2;
+    active[i] = 1;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+
+  const tex = makeSnowTexture();
+  const mat = new THREE.PointsMaterial({
+    size,
+    map: tex,
+    color: 0xf4f2ff,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  scene.add(points);
+
+  let spawning = true;
+  const topY = areaY / 2 + 0.5;
+  const botY = -areaY / 2 - 0.5;
+
+  return {
+    points,
+    setSpawning(value) {
+      spawning = Boolean(value);
+    },
+    update(dt, t) {
+      for (let i = 0; i < count; i++) {
+        if (!active[i]) continue;
+        pos[i * 3 + 1] -= vel[i] * dt;
+        pos[i * 3] += Math.sin(t * drift[i] + phase[i]) * 0.28 * dt;
+        if (pos[i * 3 + 1] < botY) {
+          if (spawning) {
+            pos[i * 3] = (Math.random() - 0.5) * areaX;
+            pos[i * 3 + 1] = topY;
+            pos[i * 3 + 2] = minZ + Math.random() * (maxZ - minZ);
+          } else {
+            active[i] = 0;
+            pos[i * 3 + 1] = -999; // fuera de cámara
+          }
+        }
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+    dispose() {
+      scene.remove(points);
+      geo.dispose();
+      mat.dispose();
+      tex.dispose();
+    },
+  };
 }
 
 // ================= Geometrías compartidas =================
@@ -415,6 +560,22 @@ function addOutlined(parent, geometry, fillMat, edgeMat, pos = [0, 0, 0], rot = 
   return group;
 }
 
+/** Escala con rebote: 0 → gran tamaño → menor al normal → tamaño normal (1). */
+function popScale(u) {
+  if (u <= 0) return 0.001;
+  if (u >= 1) return 1;
+  if (u < 0.34) {
+    const p = u / 0.34;
+    return 1.24 * (1 - Math.pow(1 - p, 3));
+  }
+  if (u < 0.68) {
+    const p = (u - 0.34) / 0.34;
+    return THREE.MathUtils.lerp(1.24, 0.9, 0.5 - 0.5 * Math.cos(Math.PI * p));
+  }
+  const p = (u - 0.68) / 0.32;
+  return THREE.MathUtils.lerp(0.9, 1.0, 0.5 - 0.5 * Math.cos(Math.PI * p));
+}
+
 /**
  * Escena en miniatura de 3 paredes (fondo, izquierda y derecha) con relleno uniforme y contornos.
  */
@@ -492,13 +653,17 @@ function createTutorialScene(host, mobile) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
-  scene.add(new THREE.AmbientLight(0xd8d0e8, 0.9));
 
-  const rimLight = new THREE.DirectionalLight(0xf3d9ff, 1.5);
-  rimLight.position.set(3, 4, 5);
-  const sideLight = new THREE.DirectionalLight(0x7ee8ff, 0.8);
-  sideLight.position.set(-4, -1, 3);
-  scene.add(rimLight, sideLight);
+  // Paleta de luces más clara, alineada al degradado del corazón
+  scene.add(new THREE.AmbientLight(0xfbe4f2, 1.35));
+
+  const pinkKey = new THREE.DirectionalLight(0xffb0df, 2.2);
+  pinkKey.position.set(3.2, 4.0, 5.0);
+  const goldSide = new THREE.DirectionalLight(0xffe9ad, 1.75);
+  goldSide.position.set(-4.0, 1.5, 3.5);
+  const plumRim = new THREE.DirectionalLight(0xe084c4, 1.65);
+  plumRim.position.set(0.0, -3.5, 2.5);
+  scene.add(pinkKey, goldSide, plumRim);
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
   camera.position.set(0, 0, 6.2);
@@ -549,7 +714,7 @@ function createTutorialScene(host, mobile) {
 
     const led = new THREE.Mesh(
       new THREE.CircleGeometry(0.025, 16),
-      new THREE.MeshBasicMaterial({ color: 0x7be0ff }),
+      new THREE.MeshBasicMaterial({ color: 0xff7ac6 }),
     );
     led.position.set(1.42, -0.74, 0.073);
 
@@ -597,12 +762,10 @@ function createTutorialScene(host, mobile) {
     raf = requestAnimationFrame(animate);
     const t = clock.getElapsedTime();
 
-    // Entrada con rebote: el dispositivo cae desde arriba y rebota
-    const appear = Math.min(t / 1.25, 1);
-    const drop = (1 - easeOutBounce(appear)) * 2.4;
-    deviceGroup.scale.setScalar(DEVICE_SCALE * Math.min(1, appear * 5));
-    const floatY = mobile ? Math.sin(t * 0.9) * 0.05 : 0;
-    deviceGroup.position.y = floatY + drop;
+    // Generación espontánea con rebote de escala (grande → pequeño → normal)
+    const appear = Math.min(t / 0.85, 1);
+    deviceGroup.scale.setScalar(DEVICE_SCALE * popScale(appear));
+    deviceGroup.position.y = mobile ? Math.sin(t * 0.9) * 0.05 : 0;
 
     if (mobile) {
       const swing = Math.sin(t * 1.15);
@@ -681,7 +844,6 @@ function waveText(el, text) {
       const s = document.createElement("span");
       s.textContent = ch;
       s.style.display = "inline-block";
-      // Retraso negativo: todas las letras ya están en movimiento, cada una un poco desfasada
       const lag = (i * STEP) % PERIOD;
       s.animate(
         [
@@ -704,7 +866,7 @@ function createHeartLoader() {
   const loader = document.createElement("div");
   loader.style.cssText =
     "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;" +
-    "pointer-events:none;opacity:0;transition:opacity 0.3s ease;";
+    "pointer-events:none;opacity:0;transition:opacity 0.65s ease-in-out;";
 
   const HEART =
     "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09" +
@@ -712,7 +874,7 @@ function createHeartLoader() {
 
   loader.innerHTML =
     '<svg width="104" height="104" viewBox="0 0 24 24" aria-hidden="true" ' +
-    'style="overflow:visible;filter:drop-shadow(0 0 6px rgba(255,110,190,0.55))">' +
+    'style="overflow:visible;transform:rotate(-11deg);filter:drop-shadow(0 0 6px rgba(255,110,190,0.55))">' +
     "<defs>" +
     '<linearGradient id="heartGrad" x1="0" y1="0" x2="1" y2="1">' +
     '<stop offset="0" stop-color="#b53e8b"/>' +
@@ -748,7 +910,7 @@ export function show_intro(pcText, mobileText, leftArt, rightArt, cardImage, onS
   introBody.style.cssText =
     "position:absolute;inset:0;display:flex;flex-direction:column;" +
     "align-items:center;justify-content:space-between;box-sizing:border-box;" +
-    "opacity:1;transition:opacity 0.35s ease;";
+    "opacity:1;transition:opacity 0.4s ease;";
 
   const stage = document.createElement("div");
   stage.style.cssText = "flex:1;width:100%;min-height:0;";
@@ -801,16 +963,18 @@ export function show_intro(pcText, mobileText, leftArt, rightArt, cardImage, onS
     unlockAudio();
     requestMotionPermission();
 
-    // 1. El tutorial se desvanece y aparece el corazón de carga
+    // 1. El tutorial se desvanece y aparece el corazón de carga suavemente
     introBody.style.opacity = "0";
-    loader.style.opacity = "1";
+    requestAnimationFrame(() => {
+      loader.style.opacity = "1";
+    });
     const t0 = performance.now();
 
     // 2. No se avanza hasta tener TODAS las imágenes (y los sonidos) cargados
     const images = preloadImages([leftArt, rightArt, cardImage]);
     const sounds = Promise.race([soundsReady(), wait(6000)]);
 
-    Promise.all([images, sounds, wait(380)])
+    Promise.all([images, sounds, wait(420)])
       .then(() => {
         disposeScene();
         introBody.remove();
@@ -821,9 +985,12 @@ export function show_intro(pcText, mobileText, leftArt, rightArt, cardImage, onS
         onStart();
         return nextFrames(3);
       })
-      .then(() => wait(300))
       .then(() => {
+        // 4. Desvanece primero el corazón y luego el telón negro
         loader.style.opacity = "0";
+        return wait(650);
+      })
+      .then(() => {
         overlay.style.opacity = "0";
         setTimeout(() => overlay.remove(), 950);
       })
