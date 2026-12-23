@@ -26,13 +26,13 @@ const gift_hint = "Pulsa para abrir tu regalo"
 const flip_hint = "Pulsa para voltear"
 
 // Texto pequeño en la parte inferior de la cara delantera
-const front_caption = "Para ti, con todo mi cariño"
+const front_caption = "Luche Chefcita"
 
 // Mensaje de la cara trasera
-const back_text = "Siempre haz buscado cuidarme, consentirme, y hacerme sentir lo más valioso y apreciado posible. No voy a olvidar todas las veces que haz preparado algo para que comamos, realmente se nota que todo lo haces con cariño y por ello siempre apreciare toda obra tuya, pues se que proviene de una gran chef."
+const back_text = "Siempre haz buscado cuidarme, apreciarme y protegerme en todo aquello que no cualquiera podría, solamente tú. Me haz compartido tus costumbres, tus gustos y tambien tus platillos. Eres excelente cocinando, todo lo que haces alimenta mi corazón, por eso puedo decir que eres una gran artista. Te amo mi chefcita, gracias por servirme todo el amor del mundo en un platito tan bonito."
 
 // Línea más pequeña debajo del mensaje
-const back_subtext = "Con todo mi cariño"
+const back_subtext = "De pericotito para pericotita"
 
 // Cada clic suma media vuelta (180°) al ángulo actual.
 fn next_angle(current: Float) -> Float {

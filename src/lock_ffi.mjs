@@ -698,8 +698,10 @@ export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, o
       const u = Math.min((now - unlockT0) / UNLOCK_TIME, 1);
       const e = easeInOut(u);
       roomBack.position.y = e * (WALL_H / 2 + 7);
-      roomLeft.position.x = -BACK_W / 2 - e * 16;
-      roomRight.position.x = BACK_W / 2 + e * 16;
+      roomLeft.position.x = -BACK_W / 2 - e * 8;
+      roomRight.position.x = BACK_W / 2 + e * 8;
+      roomLeft.position.z = SIDE_Z + e * 16;
+      roomRight.position.z = SIDE_Z + e * 16;
       const mix = THREE.MathUtils.smoothstep(u, 0.05, 0.9);
       scene.background.copy(BG_DARK).lerp(BG_CREAM, mix);
       if (u >= 1) {
