@@ -1,22 +1,50 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
+// ================= AJUSTES COMPARTIDOS =================
+export const CREAM_HEX = 0xf6efdf; // color crema claro (fondo de la sala de la tarjeta)
+export const CREAM_CSS = "#f6efdf";
+
 const SOUND_URLS = {
   tecla: "sounds/tecla.wav",
   aceptar: "sounds/aceptar.wav",
   error: "sounds/error.wav",
   sala: "sounds/sala.wav",
   tarjeta: "sounds/tarjeta.wav",
+  regalo: "sounds/regalo.wav",
+  confeti: "sounds/confeti.wav",
+  voltear: "sounds/voltear.wav",
 };
+
+const DEVICE_SCALE = 0.84;   // tamaño del móvil / monitor del tutorial (1 = tamaño anterior)
+const MIN_LOADER_MS = 2000;  // tiempo mínimo que se ve el corazón de carga
 
 const MINI_FILL_HEX = "#101016";
 const MINI_EDGE_HEX = "#e8e4f3";
+
+// Medidas del teclado 3D (las usan la sala y la miniatura del tutorial)
+export const KEYPAD = {
+  panelW: 3.2, panelH: 3.72, panelR: 0.34,
+  housingW: 2.66, housingH: 1.14, housingR: 0.36, housingY: 2.58,
+  screenW: 2.38, screenH: 0.7, screenR: 0.35,
+  connectors: [
+    { x: -0.65, w: 0.48 },
+    { x: 0.21, w: 0.37 },
+    { x: 0.63, w: 0.23 },
+  ],
+  connY: 1.93, connH: 0.34,
+  colX: [-0.98, -0.03, 0.95],
+  rowY: [1.2, 0.4, -0.38, -1.21],
+  keyR: 0.335,
+  centerY: 0.645, // centro vertical del conjunto completo
+};
 
 let audioCtx = null;
 const soundBuffers = {};
 const activeLoops = {};
 const desiredLoops = {};
 let soundsLoading = false;
+let soundsPromise = Promise.resolve();
 let motionAsked = false;
 
 export function isMobileDevice() {
@@ -28,6 +56,67 @@ export function isMobileDevice() {
   );
 }
 
+// ================= Animaciones (easing) =================
+export function easeOutBounce(x) {
+  const n1 = 7.5625;
+  const d1 = 2.75;
+  if (x < 1 / d1) return n1 * x * x;
+  if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75;
+  if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375;
+  return n1 * (x -= 2.625 / d1) * x + 0.984375;
+}
+
+export function easeOutElastic(x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const c4 = (2 * Math.PI) / 3;
+  return Math.pow(2, -9 * x) * Math.sin((x * 9 - 0.75) * c4) + 1;
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const nextFrames = (n) =>
+  new Promise((resolve) => {
+    const step = () => (--n <= 0 ? resolve() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  });
+
+// ================= Precarga de imágenes =================
+const imageCache = new Map();
+
+/**
+ * Descarga y decodifica todas las imágenes. Nunca falla: si una no carga, queda como null.
+ */
+export function preloadImages(urls) {
+  return Promise.all(
+    urls.filter(Boolean).map((url) => {
+      if (imageCache.has(url)) return Promise.resolve(imageCache.get(url));
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const done = () => {
+            imageCache.set(url, img);
+            resolve(img);
+          };
+          if (img.decode) img.decode().then(done, done);
+          else done();
+        };
+        img.onerror = () => {
+          console.warn("No se pudo cargar la imagen:", url);
+          imageCache.set(url, null);
+          resolve(null);
+        };
+        img.src = url;
+      });
+    }),
+  );
+}
+
+/** Devuelve una imagen ya precargada (o null si no existe). */
+export function getImage(url) {
+  return imageCache.get(url) || null;
+}
+
+// ================= Audio =================
 function beginLoopFromBuffer(name, buf, { volume = 0.45, fadeIn = 0.8 } = {}) {
   if (!audioCtx || activeLoops[name]) return;
   try {
@@ -57,36 +146,47 @@ export function unlockAudio() {
   if (!AC) return;
   if (!audioCtx) audioCtx = new AC();
   if (audioCtx.state === "suspended") {
-    audioCtx.resume().catch(() => {});
+    audioCtx.resume().catch(() => { });
   }
   if (soundsLoading) return;
   soundsLoading = true;
 
-  for (const [name, url] of Object.entries(SOUND_URLS)) {
-    fetch(url)
-      .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .then((arr) => (arr ? audioCtx.decodeAudioData(arr) : null))
-      .then((buf) => {
-        if (!buf) return;
-        soundBuffers[name] = buf;
-        if (desiredLoops[name] && !activeLoops[name]) {
-          beginLoopFromBuffer(name, buf, desiredLoops[name]);
-        }
-      })
-      .catch(() => {});
-  }
+  soundsPromise = Promise.allSettled(
+    Object.entries(SOUND_URLS).map(([name, url]) =>
+      fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((arr) => (arr ? audioCtx.decodeAudioData(arr) : null))
+        .then((buf) => {
+          if (!buf) return;
+          soundBuffers[name] = buf;
+          if (desiredLoops[name] && !activeLoops[name]) {
+            beginLoopFromBuffer(name, buf, desiredLoops[name]);
+          }
+        })
+        .catch(() => { }),
+    ),
+  );
 }
 
-export function playSound(name) {
+/** Promesa que se cumple cuando todos los sonidos terminaron de cargar (o fallaron). */
+export function soundsReady() {
+  return soundsPromise;
+}
+
+/**
+ * Reproduce un efecto. `vary` = variación aleatoria del pitch (0.05 = ±5 %).
+ */
+export function playSound(name, { vary = 0 } = {}) {
   if (!audioCtx) return;
   if (audioCtx.state === "suspended") {
-    audioCtx.resume().catch(() => {});
+    audioCtx.resume().catch(() => { });
   }
   const buf = soundBuffers[name];
   if (!buf) return;
   try {
     const src = audioCtx.createBufferSource();
     src.buffer = buf;
+    if (vary > 0) src.playbackRate.value = 1 + (Math.random() * 2 - 1) * vary;
     src.connect(audioCtx.destination);
     src.start(0);
   } catch {
@@ -102,7 +202,7 @@ export function startLoop(name, opts = {}) {
   desiredLoops[name] = cfg;
   if (!audioCtx) return;
   if (audioCtx.state === "suspended") {
-    audioCtx.resume().catch(() => {});
+    audioCtx.resume().catch(() => { });
   }
   if (soundBuffers[name] && !activeLoops[name]) {
     beginLoopFromBuffer(name, soundBuffers[name], cfg);
@@ -156,6 +256,128 @@ export function requestMotionPermission() {
   }
 }
 
+// ================= Geometrías compartidas =================
+
+/** Puntos (antihorarios) de un rectángulo con esquinas redondeadas centrado en el origen. */
+export function roundedRectPoints(w, h, r, seg = 6) {
+  const pts = [];
+  const hx = w / 2 - r;
+  const hy = h / 2 - r;
+  const corners = [
+    [hx, hy, 0],
+    [-hx, hy, Math.PI / 2],
+    [-hx, -hy, Math.PI],
+    [hx, -hy, Math.PI * 1.5],
+  ];
+  for (const [cx, cy, a0] of corners) {
+    for (let i = 0; i <= seg; i++) {
+      const a = a0 + (i / seg) * (Math.PI / 2);
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+  }
+  return pts;
+}
+
+/** Puntos de un círculo centrado en el origen. */
+export function circlePoints(r, n = 24) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  return pts;
+}
+
+function boundsOf(points) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, spanX: maxX - minX || 1, spanY: maxY - minY || 1 };
+}
+
+function shapeFrom(points) {
+  const shape = new THREE.Shape();
+  shape.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
+  shape.closePath();
+  return shape;
+}
+
+/**
+ * Geometría 3D extruida a partir de un polígono [x, y] con UVs normalizadas en [0, 1].
+ * Grupo 0 = caras frontal/trasera, grupo 1 = laterales.
+ */
+export function makePolygonGeometry(points, depth, bevel = 0.02) {
+  const geo = new THREE.ExtrudeGeometry(shapeFrom(points), {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  const { minX, minY, spanX, spanY } = boundsOf(points);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(
+      i,
+      THREE.MathUtils.clamp((pos.getX(i) - minX) / spanX, 0, 1),
+      THREE.MathUtils.clamp((pos.getY(i) - minY) / spanY, 0, 1),
+    );
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+/**
+ * Cara plana poligonal con UVs normalizadas en [0, 1].
+ */
+export function makeQuadGeometry(points) {
+  const geo = new THREE.ShapeGeometry(shapeFrom(points), 1);
+  const { minX, minY, spanX, spanY } = boundsOf(points);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, (pos.getX(i) - minX) / spanX, (pos.getY(i) - minY) / spanY);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+export function toTexture(canvas, anisotropy = 4) {
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = anisotropy;
+  return t;
+}
+
+export function wrapText(ctx, text, maxWidth) {
+  const lines = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(" ")) {
+      const test = line ? line + " " + word : word;
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = test;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+// ================= Tutorial: escena 3D del dispositivo =================
 function makeCursorTexture() {
   const c = document.createElement("canvas");
   c.width = 96;
@@ -172,7 +394,6 @@ function makeCursorTexture() {
   ctx.lineTo(82, 70);
   ctx.closePath();
 
-  // Mismo relleno que el resto de elementos dentro de la pantalla, diferenciado por su contorno
   ctx.fillStyle = MINI_FILL_HEX;
   ctx.fill();
   ctx.lineJoin = "round";
@@ -181,83 +402,6 @@ function makeCursorTexture() {
   ctx.stroke();
 
   return toTexture(c, 4);
-}
-
-/**
- * Construye una geometría 3D extruida a partir de un polígono [x, y] con UVs normalizadas en [0, 1].
- */
-export function makePolygonGeometry(points, depth, bevel = 0.02) {
-  const shape = new THREE.Shape();
-  shape.moveTo(points[0][0], points[0][1]);
-  for (let i = 1; i < points.length; i++) {
-    shape.lineTo(points[i][0], points[i][1]);
-  }
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth,
-    bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-  });
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  const spanX = maxX - minX || 1;
-  const spanY = maxY - minY || 1;
-
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    const u = THREE.MathUtils.clamp((pos.getX(i) - minX) / spanX, 0, 1);
-    const v = THREE.MathUtils.clamp((pos.getY(i) - minY) / spanY, 0, 1);
-    uv.setXY(i, u, v);
-  }
-  uv.needsUpdate = true;
-  return geo;
-}
-
-/**
- * Construye una cara plana poligonal con UVs normalizadas en [0, 1].
- */
-export function makeQuadGeometry(points) {
-  const shape = new THREE.Shape();
-  shape.moveTo(points[0][0], points[0][1]);
-  for (let i = 1; i < points.length; i++) {
-    shape.lineTo(points[i][0], points[i][1]);
-  }
-  shape.closePath();
-
-  const geo = new THREE.ShapeGeometry(shape);
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  const spanX = maxX - minX || 1;
-  const spanY = maxY - minY || 1;
-
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    uv.setXY(i, (pos.getX(i) - minX) / spanX, (pos.getY(i) - minY) / spanY);
-  }
-  uv.needsUpdate = true;
-  return geo;
 }
 
 function addOutlined(parent, geometry, fillMat, edgeMat, pos = [0, 0, 0], rot = [0, 0, 0]) {
@@ -272,7 +416,7 @@ function addOutlined(parent, geometry, fillMat, edgeMat, pos = [0, 0, 0], rot = 
 }
 
 /**
- * Crea la escena en miniatura de 3 paredes (fondo, izquierda y derecha) con relleno uniforme y contornos.
+ * Escena en miniatura de 3 paredes (fondo, izquierda y derecha) con relleno uniforme y contornos.
  */
 function createMiniRoom() {
   const scene = new THREE.Scene();
@@ -286,65 +430,41 @@ function createMiniRoom() {
   });
   const edgeMat = new THREE.LineBasicMaterial({ color: MINI_EDGE_HEX });
 
-  // Solo tres paredes (fondo, izquierda y derecha)
   addOutlined(scene, new THREE.PlaneGeometry(8, 6), fillMat, edgeMat, [0, 0, 0]);
   addOutlined(scene, new THREE.PlaneGeometry(7, 6), fillMat, edgeMat, [-4, 0, 3.5], [0, Math.PI / 2, 0]);
   addOutlined(scene, new THREE.PlaneGeometry(7, 6), fillMat, edgeMat, [4, 0, 3.5], [0, -Math.PI / 2, 0]);
 
-  // Mini teclado con la misma silueta irregular (pantalla separada arriba + soportes + panel + 12 teclas)
+  // Mini teclado con la misma silueta del teclado real
+  const K = KEYPAD;
   const miniKeypad = new THREE.Group();
   miniKeypad.scale.setScalar(0.5);
-  miniKeypad.position.set(0, -0.05, 0.02);
+  miniKeypad.position.set(0, -0.05 - K.centerY * 0.5, 0.02);
   scene.add(miniKeypad);
 
   addOutlined(
     miniKeypad,
-    makePolygonGeometry([[-1.42, 2.66], [-1.42, 1.62], [1.46, 1.72], [1.44, 2.54]], 0.18, 0),
-    fillMat,
-    edgeMat,
-    [0, 0, 0.02],
+    makePolygonGeometry(roundedRectPoints(K.panelW, K.panelH, K.panelR, 4), 0.2, 0),
+    fillMat, edgeMat, [0, 0, 0], [0, 0, -0.015],
   );
   addOutlined(
     miniKeypad,
-    makeQuadGeometry([[-1.24, 2.48], [-1.24, 1.76], [1.28, 1.84], [1.26, 2.38]]),
-    fillMat,
-    edgeMat,
-    [0, 0, 0.21],
+    makePolygonGeometry(roundedRectPoints(K.housingW, K.housingH, K.housingR, 4), 0.2, 0),
+    fillMat, edgeMat, [0, K.housingY, 0], [0, 0, 0.045],
   );
-
-  // Conectores entre pantalla superior y panel inferior
-  addOutlined(miniKeypad, new THREE.BoxGeometry(0.42, 0.44, 0.12), fillMat, edgeMat, [-0.76, 1.5, 0.08], [0, 0, 0.06]);
-  addOutlined(miniKeypad, new THREE.BoxGeometry(0.24, 0.42, 0.12), fillMat, edgeMat, [0.54, 1.55, 0.08], [0, 0, -0.04]);
-  addOutlined(miniKeypad, new THREE.BoxGeometry(0.11, 0.42, 0.12), fillMat, edgeMat, [0.86, 1.56, 0.08], [0, 0, -0.04]);
-
-  // Panel inferior irregular + 4 tornillos en esquinas
   addOutlined(
     miniKeypad,
-    makePolygonGeometry([[-1.78, 1.32], [-1.78, -1.96], [1.80, -2.18], [1.80, 1.48]], 0.2, 0),
-    fillMat,
-    edgeMat,
-    [0, 0, 0.02],
+    makeQuadGeometry(roundedRectPoints(K.screenW, K.screenH, K.screenR, 4)),
+    fillMat, edgeMat, [0, K.housingY, 0.22], [0, 0, 0.045],
   );
-  for (const [sx, sy] of [[-1.52, 1.15], [1.54, 1.28], [-1.52, -1.78], [1.54, -1.98]]) {
-    addOutlined(miniKeypad, new THREE.CylinderGeometry(0.08, 0.08, 0.08, 10), fillMat, edgeMat, [sx, sy, 0.24], [Math.PI / 2, 0, 0]);
+  for (const c of K.connectors) {
+    addOutlined(miniKeypad, new THREE.BoxGeometry(c.w, K.connH, 0.1), fillMat, edgeMat, [c.x, K.connY, 0.06]);
   }
-
-  // 12 teclas irregulares en miniatura
-  const miniRows = [0.64, -0.05, -0.74, -1.46];
-  const miniCols = [-0.86, 0.0, 0.86];
-  const miniTilt = [
-    [[-0.33, 0.24], [-0.31, -0.22], [0.32, -0.20], [0.31, 0.20]],
-    [[-0.31, 0.19], [-0.32, -0.21], [0.33, -0.19], [0.34, 0.25]],
-    [[-0.33, 0.21], [-0.31, -0.21], [0.35, -0.24], [0.36, 0.26]],
-  ];
-  miniRows.forEach((ry, r) => {
-    miniCols.forEach((cx, c) => {
-      const basePts = miniTilt[(c + r) % miniTilt.length];
-      addOutlined(miniKeypad, makePolygonGeometry(basePts, 0.12, 0), fillMat, edgeMat, [cx, ry, 0.22]);
-    });
+  const keyGeo = makePolygonGeometry(circlePoints(K.keyR, 16), 0.12, 0);
+  K.rowY.forEach((ry) => {
+    K.colX.forEach((cx) => addOutlined(miniKeypad, keyGeo, fillMat, edgeMat, [cx, ry, 0.22]));
   });
 
-  // Mini papeles laterales (mismo relleno, solo contorno)
+  // Mini grabados laterales (mismo relleno, solo contorno)
   addOutlined(scene, new THREE.PlaneGeometry(1.5, 2.0), fillMat, edgeMat, [-3.95, 0.15, 2.4], [0, Math.PI / 2, 0]);
   addOutlined(scene, new THREE.PlaneGeometry(1.5, 2.0), fillMat, edgeMat, [3.95, 0.15, 2.4], [0, -Math.PI / 2, 0]);
 
@@ -390,7 +510,6 @@ function createTutorialScene(host, mobile) {
   let cursorMesh = null;
 
   if (mobile) {
-    // Modelo 3D de teléfono inteligente
     const body = new THREE.Mesh(
       new RoundedBoxGeometry(1.56, 3.04, 0.16, 5, 0.18),
       new THREE.MeshStandardMaterial({ color: 0x262936, roughness: 0.35, metalness: 0.45 }),
@@ -412,22 +531,18 @@ function createTutorialScene(host, mobile) {
 
     deviceGroup.add(body, screen, speaker, sideBtn);
   } else {
-    // Modelo 3D de monitor de computadora de escritorio
     const bezel = new THREE.Mesh(
       new RoundedBoxGeometry(3.38, 2.18, 0.14, 4, 0.06),
       new THREE.MeshStandardMaterial({ color: 0x23252f, roughness: 0.4, metalness: 0.35 }),
     );
     bezel.position.y = 0.28;
 
-    const screenW = 3.12;
-    const screenH = 1.94;
-    const screen = new THREE.Mesh(new THREE.PlaneGeometry(screenW, screenH), screenMat);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(3.12, 1.94), screenMat);
     screen.position.set(0, 0.28, 0.074);
 
-    const cursorTex = makeCursorTexture();
     cursorMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.18, 0.24),
-      new THREE.MeshBasicMaterial({ map: cursorTex, transparent: true, depthTest: false }),
+      new THREE.MeshBasicMaterial({ map: makeCursorTexture(), transparent: true, depthTest: false }),
     );
     cursorMesh.renderOrder = 10;
     cursorMesh.position.set(0, 0.28, 0.082);
@@ -482,11 +597,17 @@ function createTutorialScene(host, mobile) {
     raf = requestAnimationFrame(animate);
     const t = clock.getElapsedTime();
 
+    // Entrada con rebote: el dispositivo cae desde arriba y rebota
+    const appear = Math.min(t / 1.25, 1);
+    const drop = (1 - easeOutBounce(appear)) * 2.4;
+    deviceGroup.scale.setScalar(DEVICE_SCALE * Math.min(1, appear * 5));
+    const floatY = mobile ? Math.sin(t * 0.9) * 0.05 : 0;
+    deviceGroup.position.y = floatY + drop;
+
     if (mobile) {
       const swing = Math.sin(t * 1.15);
       deviceGroup.rotation.y = swing * THREE.MathUtils.degToRad(26);
       deviceGroup.rotation.z = swing * THREE.MathUtils.degToRad(10);
-      deviceGroup.position.y = Math.sin(t * 0.9) * 0.05;
 
       mini.camera.rotation.y = swing * THREE.MathUtils.degToRad(52);
       mini.camera.rotation.z = swing * THREE.MathUtils.degToRad(3);
@@ -504,7 +625,6 @@ function createTutorialScene(host, mobile) {
       }
       const ease = 0.5 - 0.5 * Math.cos(Math.PI * u);
       const cx = THREE.MathUtils.lerp(fromX, toX, ease);
-      // Curva cuadrática de Bézier en Y para pasar por alturas aleatorias suaves
       const omt = 1 - ease;
       const cy = omt * omt * fromY + 2 * omt * ease * midY + ease * ease * toY;
 
@@ -545,13 +665,79 @@ function createTutorialScene(host, mobile) {
   };
 }
 
-export function show_intro(pcText, mobileText, onStart) {
-  const mobile = isMobileDevice();
+// ================= Tutorial: textos con animación =================
 
-  // Precarga la fuente manuscrita mientras el usuario lee el tutorial
-  if (document.fonts && document.fonts.load) {
-    document.fonts.load('600 52px "Caveat"').catch(() => {});
-  }
+/** Reparte el texto en letras que suben y bajan en onda, de izquierda a derecha. */
+function waveText(el, text) {
+  const PERIOD = 1800;
+  const STEP = 70;
+  el.textContent = "";
+  let i = 0;
+  const words = text.split(" ");
+  words.forEach((word, wi) => {
+    const w = document.createElement("span");
+    w.style.cssText = "display:inline-block;white-space:nowrap;";
+    for (const ch of word) {
+      const s = document.createElement("span");
+      s.textContent = ch;
+      s.style.display = "inline-block";
+      // Retraso negativo: todas las letras ya están en movimiento, cada una un poco desfasada
+      const lag = (i * STEP) % PERIOD;
+      s.animate(
+        [
+          { transform: "translateY(0)" },
+          { transform: "translateY(-0.16em)" },
+          { transform: "translateY(0)" },
+        ],
+        { duration: PERIOD, delay: lag - PERIOD, iterations: Infinity, easing: "ease-in-out" },
+      );
+      w.appendChild(s);
+      i++;
+    }
+    el.appendChild(w);
+    if (wi < words.length - 1) el.appendChild(document.createTextNode(" "));
+  });
+}
+
+// ================= Pantalla de carga: corazón que se traza =================
+function createHeartLoader() {
+  const loader = document.createElement("div");
+  loader.style.cssText =
+    "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;" +
+    "pointer-events:none;opacity:0;transition:opacity 0.3s ease;";
+
+  const HEART =
+    "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09" +
+    "C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+
+  loader.innerHTML =
+    '<svg width="104" height="104" viewBox="0 0 24 24" aria-hidden="true" ' +
+    'style="overflow:visible;filter:drop-shadow(0 0 6px rgba(255,110,190,0.55))">' +
+    "<defs>" +
+    '<linearGradient id="heartGrad" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="#b53e8b"/>' +
+    '<stop offset="0.35" stop-color="#ff7ac6"/>' +
+    '<stop offset="0.7" stop-color="#ffd27a"/>' +
+    '<stop offset="1" stop-color="#b53e8b"/>' +
+    '<animateTransform attributeName="gradientTransform" type="rotate" ' +
+    'from="0 0.5 0.5" to="360 0.5 0.5" dur="2.6s" repeatCount="indefinite"/>' +
+    "</linearGradient>" +
+    "</defs>" +
+    `<path d="${HEART}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="0.9" stroke-linejoin="round"/>` +
+    `<path id="heartTrace" d="${HEART}" pathLength="100" fill="none" stroke="url(#heartGrad)" ` +
+    'stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="100"/>' +
+    "</svg>";
+
+  const trace = loader.querySelector("#heartTrace");
+  trace.animate(
+    [{ strokeDashoffset: "100px" }, { strokeDashoffset: "0px", offset: 0.5 }, { strokeDashoffset: "-100px" }],
+    { duration: 2400, iterations: Infinity, easing: "ease-in-out" },
+  );
+  return loader;
+}
+
+export function show_intro(pcText, mobileText, leftArt, rightArt, cardImage, onStart) {
+  const mobile = isMobileDevice();
 
   const overlay = document.createElement("div");
   overlay.style.cssText =
@@ -570,43 +756,31 @@ export function show_intro(pcText, mobileText, onStart) {
   const footer = document.createElement("div");
   footer.style.cssText =
     "flex-shrink:0;width:100%;display:flex;flex-direction:column;align-items:center;" +
-    "text-align:center;padding:8px 24px max(28px, env(safe-area-inset-bottom));box-sizing:border-box;";
+    "text-align:center;padding:8px 24px max(30px, env(safe-area-inset-bottom));box-sizing:border-box;";
 
+  // Texto superior: letras en onda
   const msg = document.createElement("p");
-  msg.textContent = mobile ? mobileText : pcText;
   msg.style.cssText =
-    "margin:0;max-width:480px;font-size:clamp(14px,2vw,18px);" +
-    "line-height:1.45;font-weight:400;letter-spacing:0.01em;color:#e8e2d6;";
+    "margin:0;max-width:680px;font-size:clamp(20px,3.1vw,30px);" +
+    "line-height:1.4;font-weight:400;letter-spacing:0.01em;color:#e8e2d6;";
+  waveText(msg, mobile ? mobileText : pcText);
 
+  // Texto inferior: crece y se encoge suavemente
   const hint = document.createElement("span");
-  hint.textContent = mobile
-    ? "Toca la pantalla para comenzar"
-    : "Haz clic para comenzar";
+  hint.textContent = mobile ? "Toca la pantalla para comenzar" : "Haz clic para comenzar";
   hint.style.cssText =
-    "margin-top:12px;font-size:12px;letter-spacing:0.09em;" +
-    "text-transform:uppercase;color:rgba(240,217,168,0.72);";
-
+    "display:inline-block;margin-top:20px;font-size:clamp(15px,2.2vw,20px);letter-spacing:0.09em;" +
+    "text-transform:uppercase;color:rgba(240,217,168,0.92);transform-origin:center;";
   hint.animate(
-    [{ opacity: 0.42 }, { opacity: 0.95 }, { opacity: 0.42 }],
-    { duration: 2200, iterations: Infinity, easing: "ease-in-out" },
+    [
+      { transform: "scale(1)", opacity: 0.65 },
+      { transform: "scale(1.14)", opacity: 1 },
+      { transform: "scale(1)", opacity: 0.65 },
+    ],
+    { duration: 1700, iterations: Infinity, easing: "ease-in-out" },
   );
 
-  // Icono de carga centrado que aparece brevemente durante la transición
-  const loader = document.createElement("div");
-  loader.style.cssText =
-    "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;" +
-    "pointer-events:none;opacity:0;transition:opacity 0.25s ease;";
-
-  loader.innerHTML =
-    '<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">' +
-    '<circle cx="20" cy="20" r="15" fill="none" stroke="rgba(232,226,214,0.16)" stroke-width="2.5"/>' +
-    '<path d="M20 5a15 15 0 0 1 15 15" fill="none" stroke="#e8e2d6" stroke-width="2.5" stroke-linecap="round"/>' +
-    "</svg>";
-
-  loader.firstElementChild.animate(
-    [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
-    { duration: 900, iterations: Infinity, easing: "linear" },
-  );
+  const loader = createHeartLoader();
 
   footer.append(msg, hint);
   introBody.append(stage, footer);
@@ -627,25 +801,36 @@ export function show_intro(pcText, mobileText, onStart) {
     unlockAudio();
     requestMotionPermission();
 
-    // 1. Desvanece el tutorial hacia negro y muestra el icono de carga
+    // 1. El tutorial se desvanece y aparece el corazón de carga
     introBody.style.opacity = "0";
     loader.style.opacity = "1";
+    const t0 = performance.now();
 
-    // 2. Cuando el tutorial desapareció, libera su WebGL y monta la sala detrás del negro
-    setTimeout(() => {
-      disposeScene();
-      introBody.remove();
-      onStart();
+    // 2. No se avanza hasta tener TODAS las imágenes (y los sonidos) cargados
+    const images = preloadImages([leftArt, rightArt, cardImage]);
+    const sounds = Promise.race([soundsReady(), wait(6000)]);
 
-      // 3. Da tiempo a compilar shaders antes de desvanecer el telón negro hacia la sala
-      setTimeout(() => {
+    Promise.all([images, sounds, wait(380)])
+      .then(() => {
+        disposeScene();
+        introBody.remove();
+        return wait(Math.max(0, MIN_LOADER_MS - (performance.now() - t0)));
+      })
+      .then(() => {
+        // 3. Monta la sala detrás del telón negro y da tiempo a compilar shaders
+        onStart();
+        return nextFrames(3);
+      })
+      .then(() => wait(300))
+      .then(() => {
         loader.style.opacity = "0";
-        requestAnimationFrame(() => {
-          overlay.style.opacity = "0";
-        });
+        overlay.style.opacity = "0";
         setTimeout(() => overlay.remove(), 950);
-      }, 280);
-    }, 380);
+      })
+      .catch((err) => {
+        console.error(err);
+        overlay.remove();
+      });
   }
 
   function onKeyStart(e) {
@@ -657,115 +842,4 @@ export function show_intro(pcText, mobileText, onStart) {
 
   overlay.addEventListener("click", begin);
   window.addEventListener("keydown", onKeyStart);
-}
-
-export function toTexture(canvas, anisotropy = 4) {
-  const t = new THREE.CanvasTexture(canvas);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = anisotropy;
-  return t;
-}
-
-export function wrapText(ctx, text, maxWidth) {
-  const lines = [];
-  for (const para of text.split("\n")) {
-    let line = "";
-    for (const word of para.split(" ")) {
-      const test = line ? line + " " + word : word;
-      if (ctx.measureText(test).width > maxWidth && line) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = test;
-      }
-    }
-    lines.push(line);
-  }
-  return lines;
-}
-
-function makeSnowTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const ctx = c.getContext("2d");
-  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  grad.addColorStop(0, "rgba(255,255,255,0.95)");
-  grad.addColorStop(0.45, "rgba(255,255,255,0.55)");
-  grad.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  return toTexture(c, 1);
-}
-
-/**
- * Crea un sistema ligero de nieve cayendo suavemente en la escena.
- */
-export function createSnow(scene, opts = {}) {
-  const {
-    count = 100,
-    width = 9,
-    height = 9,
-    zMin = 0,
-    zMax = 5,
-    size = 0.1,
-    speedMin = 0.3,
-    speedMax = 0.7,
-    opacity = 0.6,
-  } = opts;
-
-  const positions = new Float32Array(count * 3);
-  const speeds = new Float32Array(count);
-  const phases = new Float32Array(count);
-
-  for (let i = 0; i < count; i++) {
-    positions[i * 3] = (Math.random() - 0.5) * width;
-    positions[i * 3 + 1] = (Math.random() - 0.5) * height;
-    positions[i * 3 + 2] = zMin + Math.random() * (zMax - zMin);
-    speeds[i] = speedMin + Math.random() * (speedMax - speedMin);
-    phases[i] = Math.random() * Math.PI * 2;
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-
-  const map = makeSnowTexture();
-  const material = new THREE.PointsMaterial({
-    map,
-    color: 0xfffaf2,
-    size,
-    transparent: true,
-    opacity,
-    depthWrite: false,
-  });
-
-  const points = new THREE.Points(geometry, material);
-  scene.add(points);
-
-  const halfH = height / 2;
-  const halfW = width / 2;
-
-  return {
-    update(elapsed, dt) {
-      const pos = geometry.attributes.position.array;
-      for (let i = 0; i < count; i++) {
-        const ix = i * 3;
-        pos[ix + 1] -= speeds[i] * dt;
-        pos[ix] += Math.sin(elapsed * 0.9 + phases[i]) * 0.14 * dt;
-
-        if (pos[ix + 1] < -halfH) {
-          pos[ix + 1] = halfH;
-          pos[ix] = (Math.random() - 0.5) * width;
-        }
-        if (pos[ix] > halfW) pos[ix] = -halfW;
-        else if (pos[ix] < -halfW) pos[ix] = halfW;
-      }
-      geometry.attributes.position.needsUpdate = true;
-    },
-    dispose() {
-      scene.remove(points);
-      geometry.dispose();
-      map.dispose();
-      material.dispose();
-    },
-  };
 }

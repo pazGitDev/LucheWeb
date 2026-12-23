@@ -6,15 +6,33 @@ const secret = "250825"
 
 const max_digits = 6
 
-// Textos del tutorial inicial (según dispositivo)
+// ✏️ Textos del tutorial inicial (según dispositivo)
 const pc_tutorial = "Mueve el mouse para ver a los lados y haz clic para interactuar"
 
 const mobile_tutorial = "Mueve el teléfono para mirar a los lados y pulsa con el dedo para interactuar"
 
-// ✏️ Textos de los papeles (usa \n para saltos de línea)
-const left_note = "Es una fecha. \n\n ¡Una fecha que te encanta!"
+// ✏️ Imágenes PNG (fondo transparente) que se "graban" en las paredes laterales
+// Guárdalas en la carpeta docs/img/
+const left_art = "img/grabado-izq.png"
 
-const right_note = "Ocurrió después\n de un beso."
+const right_art = "img/grabado-der.png"
+
+// ✏️ Imagen de la cara delantera de la tarjeta (guárdala en docs/)
+const card_image = "imagen.jpg"
+
+// ✏️ Textos de la sala de la tarjeta
+const gift_hint = "Pulsa para abrir tu regalo"
+
+const flip_hint = "Pulsa para voltear"
+
+// Texto pequeño en la parte inferior de la cara delantera
+const front_caption = "Para ti, con todo mi cariño"
+
+// Mensaje de la cara trasera
+const back_text = "Siempre haz buscado cuidarme, consentirme, y hacerme sentir lo más valioso y apreciado posible. No voy a olvidar todas las veces que haz preparado algo para que comamos, realmente se nota que todo lo haces con cariño y por ello siempre apreciare toda obra tuya, pues se que proviene de una gran chef."
+
+// Línea más pequeña debajo del mensaje
+const back_subtext = "Con todo mi cariño"
 
 // Cada clic suma media vuelta (180°) al ángulo actual.
 fn next_angle(current: Float) -> Float {
@@ -40,13 +58,16 @@ fn is_correct(code: String) -> Bool {
 fn show_intro(
   pc_text: String,
   mobile_text: String,
+  left_art: String,
+  right_art: String,
+  card_image: String,
   on_start: fn() -> Nil,
 ) -> Nil
 
 @external(javascript, "./lock_ffi.mjs", "show_lock")
 fn show_lock(
-  left_note: String,
-  right_note: String,
+  left_art: String,
+  right_art: String,
   add_digit: fn(String, String) -> String,
   remove_digit: fn(String) -> String,
   is_correct: fn(String) -> Bool,
@@ -56,16 +77,24 @@ fn show_lock(
 @external(javascript, "./card_ffi.mjs", "start")
 fn start(
   image_url: String,
+  front_caption: String,
   back_text: String,
+  back_subtext: String,
+  gift_hint: String,
+  flip_hint: String,
   next_angle: fn(Float) -> Float,
 ) -> Nil
 
 pub fn main() -> Nil {
-  show_intro(pc_tutorial, mobile_tutorial, fn() {
-    show_lock(left_note, right_note, add_digit, remove_digit, is_correct, fn() {
+  show_intro(pc_tutorial, mobile_tutorial, left_art, right_art, card_image, fn() {
+    show_lock(left_art, right_art, add_digit, remove_digit, is_correct, fn() {
       start(
-        "imagen.jpg",
-        "Siempre haz buscado cuidarme, consentirme, y hacerme sentir lo más valioso y apreciado posible. No voy a olvidar todas las veces que haz preparado algo para que comamos, realmente se nota que todo lo haces con cariño y por ello siempre apreciare toda obra tuya, pues se que proviene de una gran chef.",
+        card_image,
+        front_caption,
+        back_text,
+        back_subtext,
+        gift_hint,
+        flip_hint,
         next_angle,
       )
     })

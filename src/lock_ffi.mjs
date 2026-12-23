@@ -1,15 +1,20 @@
 import * as THREE from "three";
 import {
-  createSnow,
+  CREAM_CSS,
+  CREAM_HEX,
+  KEYPAD,
+  circlePoints,
+  getImage,
+  isMobileDevice,
   makePolygonGeometry,
   makeQuadGeometry,
   playSound,
   requestMotionPermission,
+  roundedRectPoints,
   startLoop,
   stopLoop,
   toTexture,
   unlockAudio,
-  wrapText,
 } from "./fx_ffi.mjs";
 
 // ================= AJUSTES (puedes tocarlos) =================
@@ -21,9 +26,28 @@ const PHONE_DIRECTION = 1;     // si en el móvil gira al revés, cámbialo a -1
 const SMOOTH = 0.08;           // suavidad del giro de cámara
 
 const MAX_DIGITS = 6;
-const KEYPAD_SCALE = 0.78; // tamaño general del teclado
-const PAPER_Z = 3.4;       // más alto = papeles más hacia los lados (más cerca de ti)
-const WALL_H = 24;         // altura de las paredes
+const KEYPAD_SCALE = 0.72;     // tamaño general del teclado
+const KEYPAD_GLOW = 0.5;       // brillo base del teclado (más alto = más "plano" y claro)
+const KEY_TRAVEL = 0.1;        // cuánto se hunde una tecla al pulsarla
+
+// Grabados (PNG) en las paredes laterales
+const ART_Z = 3.4;             // posición a lo largo de la pared (más alto = más cerca de ti)
+const ART_Y = 0.3;             // altura del centro del grabado
+const ART_HEIGHT = 3.4;        // alto del grabado (el ancho se calcula con su proporción original)
+const ART_MAX_WIDTH = 4.2;     // ancho máximo permitido
+const ART_GLOW = 0.25;         // legibilidad extra del grabado en la oscuridad
+
+// Habitación
+const BACK_W = 10;             // ancho de la pared del fondo
+const SIDE_LEN = 9;            // profundidad de las paredes laterales
+const WALL_H = 12;             // alto de las paredes (no hace falta más: no se ve el techo ni el suelo)
+const SIDE_Z = 4.5;            // centro de las paredes laterales en Z
+
+// Luces navideñas (parte alta de las 3 paredes)
+const STRAND_Y = 2.35;
+const STRAND_SAG = 0.3;
+
+const UNLOCK_TIME = 2.2;       // segundos que dura la transición al desbloquear
 
 const KEY_ROWS = [
   ["1", "2", "3"],
@@ -31,119 +55,112 @@ const KEY_ROWS = [
   ["7", "8", "9"],
   ["back", "0", "enter"],
 ];
-const LABELS = { back: "⌫", enter: "↵" };
-const COL_X = [-0.86, 0.0, 0.86];
-const ROW_Y = [0.64, -0.05, -0.74, -1.46];
-const KEY_TRAVEL = 0.10; // cuánto se hunde una tecla al pulsarla
 
-// Polígonos irregulares (en sentido antihorario: sup-izq, inf-izq, inf-der, sup-der)
-const PANEL_POLY = [[-1.78, 1.32], [-1.78, -1.96], [1.80, -2.18], [1.80, 1.48]];
-const DISPLAY_HOUSING_POLY = [[-1.42, 2.66], [-1.42, 1.62], [1.46, 1.72], [1.44, 2.54]];
-const DISPLAY_SCREEN_POLY = [[-1.24, 2.48], [-1.24, 1.76], [1.28, 1.84], [1.26, 2.38]];
-
-const KEY_POLYS = {
-  "1": [[-0.35, 0.25], [-0.33, -0.24], [0.34, -0.21], [0.33, 0.22]],
-  "2": [[-0.33, 0.19], [-0.34, -0.22], [0.34, -0.20], [0.35, 0.26]],
-  "3": [[-0.34, 0.21], [-0.32, -0.21], [0.37, -0.25], [0.38, 0.27]],
-  "4": [[-0.34, 0.23], [-0.33, -0.25], [0.34, -0.19], [0.33, 0.19]],
-  "5": [[-0.33, 0.21], [-0.34, -0.20], [0.33, -0.22], [0.34, 0.24]],
-  "6": [[-0.33, 0.23], [-0.33, -0.20], [0.38, -0.27], [0.37, 0.19]],
-  "7": [[-0.35, 0.24], [-0.34, -0.24], [0.33, -0.21], [0.33, 0.21]],
-  "8": [[-0.34, 0.20], [-0.33, -0.23], [0.34, -0.21], [0.35, 0.25]],
-  "9": [[-0.33, 0.25], [-0.33, -0.21], [0.37, -0.23], [0.38, 0.20]],
-  back: [[-0.35, 0.26], [-0.34, -0.27], [0.33, -0.22], [0.32, 0.21]],
-  "0": [[-0.34, 0.21], [-0.33, -0.23], [0.36, -0.24], [0.34, 0.23]],
-  enter: [[-0.33, 0.23], [-0.34, -0.25], [0.38, -0.28], [0.39, 0.24]],
+// Colores de las teclas (normal / iluminada / color del grabado)
+const KEY_STYLE = {
+  num: { top: "#ffd400", bot: "#e8872a", litTop: "#fff7b8", litBot: "#ffd34d", ink: "#9a4a00" },
+  back: { top: "#ff8c00", bot: "#e3441f", litTop: "#ffd2a6", litBot: "#ff9a5c", ink: "#6a1a05" },
+  enter: { top: "#d9ff00", bot: "#4fd428", litTop: "#f7ffb8", litBot: "#b5ff7a", ink: "#2c6600" },
 };
 
-function panelGradientTexture() {
+const BULB_COLORS = [0xff4040, 0xffd23f, 0x3bff7a, 0x3fa9ff, 0xff7ac6];
+
+// ================= Texturas con canvas =================
+function gradientTexture(w, h, [x0, y0, x1, y1], stops) {
   const c = document.createElement("canvas");
-  c.width = c.height = 256;
+  c.width = w;
+  c.height = h;
   const ctx = c.getContext("2d");
-  const grad = ctx.createLinearGradient(0, 0, 256, 256);
-  grad.addColorStop(0, "#cc529d");
-  grad.addColorStop(0.52, "#a13689");
-  grad.addColorStop(1, "#6e1f71");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  stops.forEach(([o, col]) => g.addColorStop(o, col));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
   return toTexture(c, 4);
 }
 
-function keyTexture(text, topColor, bottomColor, fg) {
+function keyFaceTexture(name, lit) {
+  const st = KEY_STYLE[name === "back" ? "back" : name === "enter" ? "enter" : "num"];
+  const S = 128;
   const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 180;
+  c.width = c.height = S;
   const ctx = c.getContext("2d");
-  const grad = ctx.createLinearGradient(0, 0, 256, 180);
-  grad.addColorStop(0, topColor);
-  grad.addColorStop(1, bottomColor);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 180);
-  ctx.fillStyle = fg;
-  ctx.font = "600 84px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, 128, 94);
-  return toTexture(c);
-}
+  const g = ctx.createLinearGradient(0, 0, 0, S);
+  g.addColorStop(0, lit ? st.litTop : st.top);
+  g.addColorStop(1, lit ? st.litBot : st.bot);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
 
-function drawPaper(canvas, text) {
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#fdf6e3";
-  ctx.fillRect(0, 0, 600, 800);
+  // Grabado: oscuro suave en reposo, negro puro cuando la tecla se ilumina (LED)
+  const ink = lit ? "#000000" : st.ink;
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 10;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
 
-  // Marco cálido navideño (dorado exterior + línea fina carmesí)
-  ctx.strokeStyle = "#d4b982";
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, 592, 792);
-  ctx.strokeStyle = "#9e2a2b";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(18, 18, 564, 764);
-
-  ctx.fillStyle = "#2a201b";
-  ctx.font = '600 52px "Caveat", cursive';
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-
-  const lines = wrapText(ctx, text, 490);
-  const lh = 64;
-  const y0 = 400 - ((lines.length - 1) * lh) / 2;
-  lines.forEach((l, i) => ctx.fillText(l, 300, y0 + i * lh));
-}
-
-function paperTexture(text) {
-  const c = document.createElement("canvas");
-  c.width = 600;
-  c.height = 800;
-  drawPaper(c, text);
-  const tex = toTexture(c);
-
-  // Si la fuente manuscrita termina de cargar después, redibuja el papel
-  if (document.fonts && document.fonts.load) {
-    document.fonts
-      .load('600 52px "Caveat"')
-      .then(() => {
-        drawPaper(c, text);
-        tex.needsUpdate = true;
-      })
-      .catch(() => {});
+  if (name === "back") {
+    ctx.beginPath();
+    ctx.moveTo(92, 64);
+    ctx.lineTo(38, 64);
+    ctx.moveTo(60, 42);
+    ctx.lineTo(38, 64);
+    ctx.lineTo(60, 86);
+    ctx.stroke();
+  } else if (name === "enter") {
+    ctx.beginPath();
+    ctx.moveTo(90, 36);
+    ctx.lineTo(90, 78);
+    ctx.lineTo(40, 78);
+    ctx.moveTo(62, 56);
+    ctx.lineTo(40, 78);
+    ctx.lineTo(62, 100);
+    ctx.stroke();
+  } else {
+    ctx.font = '700 80px system-ui, "Segoe UI", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, S / 2, S / 2 + 4);
   }
-  return tex;
+  return toTexture(c, 4);
+}
+
+function glowTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.25, "rgba(255,255,255,0.6)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return toTexture(c, 1);
 }
 
 // ================= Pantalla de la combinación =================
-export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect, onUnlock) {
+export function show_lock(leftArt, rightArt, addDigit, removeDigit, isCorrect, onUnlock) {
+  const mobile = isMobileDevice();
+  const ownedTextures = [];
+  const own = (t) => {
+    ownedTextures.push(t);
+    return t;
+  };
+
   // ---------- Renderer, escena y cámara ----------
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({
+    antialias: !mobile,
+    powerPreference: "high-performance",
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
   const dom = renderer.domElement;
   dom.style.touchAction = "none";
   document.body.style.background = "#050408";
   document.body.appendChild(dom);
 
+  const BG_DARK = new THREE.Color(0x050408);
+  const BG_CREAM = new THREE.Color(CREAM_HEX);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x050408);
-  scene.fog = new THREE.FogExp2(0x050408, 0.055);
+  scene.background = BG_DARK.clone();
 
   // Iluminación base muy baja para mantener el cuarto casi a oscuras
   scene.add(new THREE.AmbientLight(0x281c36, 0.24));
@@ -152,7 +169,7 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   camera.position.set(0, 0, 6.5);
   camera.rotation.order = "YXZ";
 
-  // ---------- "Lámpara de lava" a los pies de la cámara ----------
+  // ---------- "Lámpara de lava" a los pies de la cámara (solo 3 luces) ----------
   const lavaRig = new THREE.Group();
   lavaRig.position.copy(camera.position);
   scene.add(lavaRig);
@@ -162,15 +179,9 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   const COL_PURPURA = new THREE.Color(0x9d3dff);
   const COL_MAGENTA = new THREE.Color(0xff2a9d);
 
-  // Haz principal desde abajo apuntando hacia donde mira el usuario
   const lavaBeam = new THREE.SpotLight(0xd966ff, 28, 16, Math.PI / 2.9, 0.88, 1.35);
   lavaBeam.position.set(0, -2.55, -0.35);
   lavaBeam.target.position.set(0, 0.2, -6.5);
-  lavaRig.add(lavaBeam, lavaBeam.target);
-
-  // Burbujas de luz púrpura, magenta y celeste medio rosa bajo la cámara
-  const blobPurple = new THREE.PointLight(0x9d3dff, 17, 15, 1.35);
-  blobPurple.position.set(-0.65, -2.6, -0.9);
 
   const blobMagenta = new THREE.PointLight(0xff2a9d, 16, 15, 1.35);
   blobMagenta.position.set(0.6, -2.4, -1.0);
@@ -178,220 +189,257 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   const blobCyanPink = new THREE.PointLight(0xb8c4ff, 15, 15, 1.35);
   blobCyanPink.position.set(0, -2.7, -0.65);
 
-  lavaRig.add(blobPurple, blobMagenta, blobCyanPink);
+  lavaRig.add(lavaBeam, lavaBeam.target, blobMagenta, blobCyanPink);
 
-  // ---------- Habitación neutra oscura (para reflejar fielmente las luces de color) ----------
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x3a3844, roughness: 0.92, metalness: 0.05 });
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x26242e, roughness: 0.95 });
-  const ceilMat = new THREE.MeshStandardMaterial({ color: 0x18161f, roughness: 1 });
+  // ---------- Habitación: solo las 3 paredes que se ven (sin techo, sin suelo) ----------
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0x3a3844 });
 
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(10, WALL_H), wallMat);
-  const left = new THREE.Mesh(new THREE.PlaneGeometry(10, WALL_H), wallMat);
-  left.position.set(-5, 0, 5);
-  left.rotation.y = Math.PI / 2;
-  const right = new THREE.Mesh(new THREE.PlaneGeometry(10, WALL_H), wallMat);
-  right.position.set(5, 0, 5);
-  right.rotation.y = -Math.PI / 2;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, -WALL_H / 2, 5);
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), ceilMat);
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, WALL_H / 2, 5);
-  scene.add(back, left, right, floor, ceiling);
+  const roomBack = new THREE.Group();
+  roomBack.add(new THREE.Mesh(new THREE.PlaneGeometry(BACK_W, WALL_H), wallMat));
 
-  // ---------- Nieve suave en la escena ----------
-  const snow = createSnow(scene, {
-    count: 110,
-    width: 9.2,
-    height: 10,
-    zMin: 0.6,
-    zMax: 5.8,
-    size: 0.11,
-    speedMin: 0.35,
-    speedMax: 0.75,
-    opacity: 0.52,
-  });
+  const roomLeft = new THREE.Group();
+  roomLeft.position.set(-BACK_W / 2, 0, SIDE_Z);
+  roomLeft.rotation.y = Math.PI / 2;
+  roomLeft.add(new THREE.Mesh(new THREE.PlaneGeometry(SIDE_LEN, WALL_H), wallMat));
 
-  // ---------- Papeles colgados ----------
-  function addPaper(text, x, rotY, z, tilt) {
-    const g = new THREE.Group();
-    const tex = paperTexture(text);
-    const paper = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.4, 3.2),
-      new THREE.MeshStandardMaterial({
+  const roomRight = new THREE.Group();
+  roomRight.position.set(BACK_W / 2, 0, SIDE_Z);
+  roomRight.rotation.y = -Math.PI / 2;
+  roomRight.add(new THREE.Mesh(new THREE.PlaneGeometry(SIDE_LEN, WALL_H), wallMat));
+
+  scene.add(roomBack, roomLeft, roomRight);
+
+  // ---------- Grabados PNG sobre las paredes laterales ----------
+  function addArt(group, url, localX) {
+    const img = getImage(url);
+    if (!img) return;
+    const aspect = img.naturalWidth / img.naturalHeight;
+    let h = ART_HEIGHT;
+    let w = h * aspect;
+    if (w > ART_MAX_WIDTH) {
+      w = ART_MAX_WIDTH;
+      h = w / aspect;
+    }
+    const tex = own(new THREE.Texture(img));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshLambertMaterial({
         map: tex,
+        emissive: 0xffffff,
         emissiveMap: tex,
-        emissive: 0xdfd4f0,
-        emissiveIntensity: 0.14,
-        roughness: 0.9,
+        emissiveIntensity: ART_GLOW,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
-    const tape = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.75, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0xb3262e, transparent: true, opacity: 0.9 }),
-    );
-    tape.position.set(0, 1.6, 0.005);
-    g.add(paper, tape);
-    g.position.set(x, 0.3, z);
-    g.rotation.y = rotY;
-    g.rotation.z = tilt;
-    scene.add(g);
+    mesh.position.set(localX, ART_Y, 0.012);
+    group.add(mesh);
   }
-  addPaper(leftNote, -4.99, Math.PI / 2, PAPER_Z, 0.03);
-  addPaper(rightNote, 4.99, -Math.PI / 2, PAPER_Z, -0.03);
+  // En la pared izquierda el eje local X apunta hacia -Z; en la derecha, hacia +Z
+  addArt(roomLeft, leftArt, SIDE_Z - ART_Z);
+  addArt(roomRight, rightArt, ART_Z - SIDE_Z);
 
-  // ---------- Teclado 3D irregular (Orquídea, Lavanda y Oro Rosa) ----------
+  // ---------- Luces navideñas (una guirnalda por pared) ----------
+  const glowTex = own(glowTexture());
+  const bulbMat = new THREE.PointsMaterial({
+    size: 0.46,
+    map: glowTex,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const wireMat = new THREE.LineBasicMaterial({ color: 0x12301c });
+  const strands = [];
+
+  function addStrand(group, width, swags) {
+    const SEG = 18;
+    const PER = 5;
+    const wire = [];
+    const pos = [];
+    for (let s = 0; s < swags; s++) {
+      for (let i = 0; i <= SEG; i++) {
+        const f = i / SEG;
+        wire.push(new THREE.Vector3(-width / 2 + (s + f) * (width / swags), STRAND_Y - STRAND_SAG * 4 * f * (1 - f), 0.05));
+      }
+      for (let b = 0; b < PER; b++) {
+        const f = (b + 0.5) / PER;
+        pos.push(-width / 2 + (s + f) * (width / swags), STRAND_Y - STRAND_SAG * 4 * f * (1 - f) - 0.07, 0.08);
+      }
+    }
+    const n = pos.length / 3;
+    const base = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      c.setHex(BULB_COLORS[i % BULB_COLORS.length]);
+      base.set([c.r, c.g, c.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    group.add(new THREE.Points(geo, bulbMat));
+    group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(wire), wireMat));
+    strands.push({ n, base, col, attr: geo.attributes.color });
+  }
+  addStrand(roomBack, BACK_W, 4);
+  addStrand(roomLeft, SIDE_LEN, 3);
+  addStrand(roomRight, SIDE_LEN, 3);
+
+  function updateBulbs(now) {
+    let k = 0;
+    for (const s of strands) {
+      for (let i = 0; i < s.n; i++, k++) {
+        // Parpadeo suave con efecto "persecución" entre bombillas
+        const b = 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(now * 1.9 + (k % 4) * 1.6 + k * 0.35));
+        s.col[i * 3] = s.base[i * 3] * b;
+        s.col[i * 3 + 1] = s.base[i * 3 + 1] * b;
+        s.col[i * 3 + 2] = s.base[i * 3 + 2] * b;
+      }
+      s.attr.needsUpdate = true;
+    }
+  }
+
+  // ---------- Teclado 3D (diseño nuevo) ----------
+  const K = KEYPAD;
   const keypad = new THREE.Group();
   keypad.scale.setScalar(KEYPAD_SCALE);
-  keypad.position.y = -0.15;
-  scene.add(keypad);
+  keypad.position.y = -K.centerY * KEYPAD_SCALE;
+  roomBack.add(keypad);
 
-  const panelTex = panelGradientTexture();
-  const panelFrontMat = new THREE.MeshStandardMaterial({
-    map: panelTex,
-    emissiveMap: panelTex,
-    emissive: 0xffffff,
-    emissiveIntensity: 0.16,
-    roughness: 0.45,
-    metalness: 0.12,
-  });
-  const panelSideMat = new THREE.MeshStandardMaterial({
-    color: 0x7b2575,
-    emissive: 0x260824,
-    emissiveIntensity: 0.35,
-    roughness: 0.45,
-    metalness: 0.18,
-  });
-  const roseGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xe8b4a6,
-    emissive: 0x3a1c22,
-    emissiveIntensity: 0.25,
-    metalness: 0.72,
-    roughness: 0.28,
-  });
-  const screwSlotMat = new THREE.MeshStandardMaterial({
-    color: 0x5c3430,
-    roughness: 0.6,
-  });
+  function litMat(tex, glow = KEYPAD_GLOW) {
+    return new THREE.MeshLambertMaterial({
+      map: tex,
+      emissive: 0xffffff,
+      emissiveMap: tex,
+      emissiveIntensity: glow,
+    });
+  }
 
-  // Panel inferior poligonal
-  const lowerPanel = new THREE.Mesh(
-    makePolygonGeometry(PANEL_POLY, 0.24, 0.02),
-    [panelFrontMat, panelSideMat],
+  // Panel principal (degradado rosa → morado)
+  const panelTex = own(
+    gradientTexture(256, 256, [0, 256, 256, 0], [
+      [0, "#d572b6"],
+      [0.5, "#ae52b0"],
+      [1, "#8d3dae"],
+    ]),
   );
-  lowerPanel.position.z = 0.02;
+  const housingTex = own(
+    gradientTexture(256, 128, [0, 128, 256, 0], [
+      [0, "#c968b4"],
+      [1, "#9b44b0"],
+    ]),
+  );
+  const panelSideMat = new THREE.MeshLambertMaterial({ color: 0x8e3a92, emissive: 0x3a1040, emissiveIntensity: 0.5 });
+
+  const lowerPanel = new THREE.Mesh(
+    makePolygonGeometry(roundedRectPoints(K.panelW, K.panelH, K.panelR, 5), 0.22, 0.03),
+    [litMat(panelTex), panelSideMat],
+  );
+  lowerPanel.rotation.z = -0.015;
   keypad.add(lowerPanel);
 
-  // 4 tornillos sobresalientes en las esquinas
-  const screwCollarGeo = new THREE.CylinderGeometry(0.102, 0.112, 0.04, 20);
-  const screwDomeGeo = new THREE.SphereGeometry(0.088, 20, 14);
-  const screwSlotGeo = new THREE.BoxGeometry(0.11, 0.018, 0.03);
-  const screwAngles = [0.4, -0.5, 0.85, -0.25];
-  [
-    [-1.52, 1.15],
-    [1.54, 1.28],
-    [-1.52, -1.78],
-    [1.54, -1.98],
-  ].forEach(([sx, sy], idx) => {
-    const screw = new THREE.Group();
-    const collar = new THREE.Mesh(screwCollarGeo, roseGoldMat);
-    collar.rotation.x = Math.PI / 2;
-    const dome = new THREE.Mesh(screwDomeGeo, roseGoldMat);
-    dome.scale.set(1, 1, 0.62);
-    dome.position.z = 0.03;
-    const slot = new THREE.Mesh(screwSlotGeo, screwSlotMat);
-    slot.position.z = 0.074;
-    slot.rotation.z = screwAngles[idx];
-    screw.add(collar, dome, slot);
-    screw.position.set(sx, sy, 0.28);
-    keypad.add(screw);
-  });
-
-  // Conectores entre pantalla superior y panel inferior (1 izquierdo + 2 derechos)
-  const brackets = [
-    { w: 0.42, h: 0.44, d: 0.14, x: -0.76, y: 1.50, rz: 0.06 },
-    { w: 0.24, h: 0.42, d: 0.14, x: 0.54, y: 1.55, rz: -0.04 },
-    { w: 0.11, h: 0.42, d: 0.14, x: 0.86, y: 1.56, rz: -0.04 },
-  ];
-  for (const b of brackets) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), roseGoldMat);
-    post.position.set(b.x, b.y, 0.11);
-    post.rotation.z = b.rz;
+  // Conectores azul acero entre la pantalla y el panel
+  const connTex = own(
+    gradientTexture(8, 64, [0, 0, 0, 64], [
+      [0, "#7284b0"],
+      [1, "#171d33"],
+    ]),
+  );
+  const connMat = litMat(connTex, 0.7);
+  for (const c of K.connectors) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(c.w, K.connH, 0.1), connMat);
+    post.position.set(c.x, K.connY, 0.06);
     keypad.add(post);
   }
 
-  // Segmento superior separado de la pantalla
-  const displayHousing = new THREE.Mesh(
-    makePolygonGeometry(DISPLAY_HOUSING_POLY, 0.22, 0.02),
-    [panelFrontMat, panelSideMat],
+  // Carcasa superior inclinada + pantalla de dígitos
+  const housing = new THREE.Group();
+  housing.position.set(0, K.housingY, 0);
+  housing.rotation.z = 0.045;
+  keypad.add(housing);
+  housing.add(
+    new THREE.Mesh(
+      makePolygonGeometry(roundedRectPoints(K.housingW, K.housingH, K.housingR, 5), 0.2, 0.03),
+      [litMat(housingTex), panelSideMat],
+    ),
   );
-  displayHousing.position.z = 0.02;
-  keypad.add(displayHousing);
 
-  // Pantallita poligonal de dígitos
   const dispCanvas = document.createElement("canvas");
   dispCanvas.width = 512;
-  dispCanvas.height = 128;
-  const dispTex = toTexture(dispCanvas);
+  dispCanvas.height = 150;
+  const dispTex = own(toTexture(dispCanvas));
   const display = new THREE.Mesh(
-    makeQuadGeometry(DISPLAY_SCREEN_POLY),
+    makeQuadGeometry(roundedRectPoints(K.screenW, K.screenH, K.screenR, 5)),
     new THREE.MeshBasicMaterial({ map: dispTex }),
   );
-  display.position.z = 0.264;
-  keypad.add(display);
+  display.position.z = 0.236;
+  housing.add(display);
 
   function drawDisplay(value, state = "normal") {
     const ctx = dispCanvas.getContext("2d");
-    ctx.fillStyle = state === "error" ? "#520d26" : state === "ok" ? "#0f3324" : "#140610";
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.font = "bold 76px monospace";
+    ctx.fillStyle = state === "error" ? "#5a1530" : state === "ok" ? "#12402c" : "#2b2840";
+    ctx.fillRect(0, 0, 512, 150);
+    ctx.font = "bold 84px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const slot = 512 / MAX_DIGITS;
     for (let i = 0; i < MAX_DIGITS; i++) {
       const filled = i < value.length;
       ctx.fillStyle = filled
-        ? state === "error" ? "#ff85b3" : state === "ok" ? "#96f2d7" : "#ffe2fa"
-        : state === "error" ? "#963c5e" : "#63355b";
-      ctx.fillText(filled ? value[i] : "–", slot * i + slot / 2, 66);
+        ? state === "error" ? "#ff8aa6" : state === "ok" ? "#8ff2c4" : "#fdf1d0"
+        : state === "error" ? "#97405c" : "#6a6485";
+      ctx.fillText(filled ? value[i] : "–", slot * i + slot / 2, 78);
     }
     dispTex.needsUpdate = true;
   }
 
-  // 12 teclas irregulares en lavanda pastel (y Enter en orquídea rosa)
+  // 12 teclas redondas (con LED interno al pulsarlas)
   const keyMeshes = [];
   const keyByName = {};
-  const baseZ = 0.27;
+  const baseZ = 0.25;
+  const keyGeo = makePolygonGeometry(circlePoints(K.keyR, 24), 0.14, 0.02);
+  const haloGeo = new THREE.CircleGeometry(K.keyR * 1.9, 20);
 
   KEY_ROWS.forEach((row, r) => {
     row.forEach((name, c) => {
-      const isEnter = name === "enter";
-      const topCol = isEnter ? "#f6a6d3" : "#e6cdff";
-      const botCol = isEnter ? "#ca569d" : "#b792f6";
-      const fg = isEnter ? "#fff5fc" : "#2b0d38";
-
-      const tex = keyTexture(LABELS[name] ?? name, topCol, botCol, fg);
-      const frontMat = new THREE.MeshStandardMaterial({
-        map: tex,
-        emissiveMap: tex,
-        emissive: isEnter ? 0xffb3df : 0xd9bfff,
-        emissiveIntensity: isEnter ? 0.25 : 0.22,
-        roughness: 0.42,
-      });
-      const sideMat = new THREE.MeshStandardMaterial({
-        color: isEnter ? 0xa84081 : 0x8e69d9,
-        emissive: isEnter ? 0x3b122b : 0x2a1b4f,
-        emissiveIntensity: 0.22,
-        roughness: 0.45,
+      const kind = name === "back" ? "back" : name === "enter" ? "enter" : "num";
+      const texOff = own(keyFaceTexture(name, false));
+      const texLit = own(keyFaceTexture(name, true));
+      const frontMat = litMat(texOff);
+      const sideMat = new THREE.MeshLambertMaterial({
+        color: kind === "back" ? 0xb8340f : kind === "enter" ? 0x3aa11d : 0xc9701a,
+        emissive: 0x201000,
+        emissiveIntensity: 0.4,
       });
 
-      const mesh = new THREE.Mesh(
-        makePolygonGeometry(KEY_POLYS[name], 0.16, 0.018),
-        [frontMat, sideMat],
+      const mesh = new THREE.Mesh(keyGeo, [frontMat, sideMat]);
+      mesh.position.set(K.colX[c], K.rowY[r], baseZ);
+
+      // Halo de luz sobre el panel cuando la tecla está encendida
+      const halo = new THREE.Mesh(
+        haloGeo,
+        new THREE.MeshBasicMaterial({
+          map: glowTex,
+          color: kind === "enter" ? 0xc8ff6a : 0xffd45a,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
       );
-      mesh.position.set(COL_X[c], ROW_Y[r], baseZ);
-      mesh.userData = { key: name, baseZ, pulse: 0 };
+      halo.position.set(K.colX[c], K.rowY[r], 0.262);
+      halo.visible = false;
+      keypad.add(halo);
+
+      mesh.userData = { key: name, baseZ, pulse: 0, glow: 0, isLit: false, frontMat, texOff, texLit, halo };
       keypad.add(mesh);
       keyMeshes.push(mesh);
       keyByName[name] = mesh;
@@ -410,7 +458,7 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   function press(key) {
     if (busy) return;
     unlockAudio();
-    playSound("tecla");
+    playSound("tecla", { vary: 0.06 }); // pitch con variación aleatoria leve
 
     if (key === "back") value = removeDigit(value);
     else if (key === "enter") {
@@ -449,14 +497,19 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     }
   }
 
+  // Transición: la pantalla se vuelve crema, la pared del fondo sube y las laterales se alejan
+  let unlocking = false;
+  let unlockT0 = 0;
   function unlock() {
-    stopLoop("sala", { fadeOut: 0.7 });
-    dom.style.transition = "opacity 0.5s ease";
-    dom.style.opacity = "0";
-    setTimeout(() => {
-      cleanup();
-      onUnlock();
-    }, 500);
+    stopLoop("sala", { fadeOut: 1.4 });
+    unlocking = true;
+    unlockT0 = clock.elapsedTime;
+  }
+
+  function finish() {
+    document.body.style.background = CREAM_CSS;
+    onUnlock();
+    cleanup();
   }
 
   // ---------- Interacción: ratón / toque ----------
@@ -478,7 +531,6 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   let held = null;
   let moved = false;
   let downX = 0, downY = 0;
-  let lastPointer = null;
   const clamp = (v) => Math.max(-MAX_YAW, Math.min(MAX_YAW, v));
 
   function onPointerDown(e) {
@@ -489,7 +541,6 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   }
 
   function onPointerMove(e) {
-    lastPointer = e;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) moved = true;
     // Solo el ratón mueve la cámara en PC. En móvil lo hace el giroscopio.
     if (e.pointerType === "mouse") {
@@ -497,6 +548,7 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
       const ny = (e.clientY / window.innerHeight) * 2 - 1;
       targetYaw = -nx * MAX_YAW;     // ratón a la izquierda → cámara a la izquierda
       targetPitch = -ny * MAX_PITCH; // ratón arriba → ligera mirada hacia arriba
+      dom.style.cursor = keyAt(e) ? "pointer" : "default"; // manita solo al pasar sobre una tecla
     }
   }
 
@@ -506,13 +558,11 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
   }
 
   function onPointerCancel() { held = null; }
-  function onPointerLeave() { lastPointer = null; }
 
   dom.addEventListener("pointerdown", onPointerDown);
   dom.addEventListener("pointermove", onPointerMove);
   dom.addEventListener("pointerup", onPointerUp);
   dom.addEventListener("pointercancel", onPointerCancel);
-  dom.addEventListener("pointerleave", onPointerLeave);
 
   // ---------- Interacción: giro del teléfono ----------
   // Panel de diagnóstico: solo aparece si abres la web con ?debug al final
@@ -562,7 +612,9 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     else if (e.key === "Enter") name = "enter";
     if (!name) return;
     e.preventDefault();
-    keyByName[name].userData.pulse = 1;
+    const k = keyByName[name].userData;
+    k.pulse = 1;
+    k.glow = 1;
     press(name);
   }
   window.addEventListener("keydown", onKey);
@@ -585,7 +637,9 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
 
   // ---------- Bucle de animación ----------
   const clock = new THREE.Clock();
+  const easeInOut = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
   let raf = 0;
+
   function animate() {
     raf = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
@@ -600,10 +654,6 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     // La lámpara de lava sigue el giro de la cámara desde los pies del jugador
     lavaRig.rotation.y = yaw;
 
-    blobPurple.position.x = Math.sin(now * 0.65) * 0.75;
-    blobPurple.position.y = -2.55 + Math.sin(now * 0.48) * 0.32;
-    blobPurple.intensity = 15 + Math.sin(now * 0.9) * 3.5;
-
     blobMagenta.position.x = Math.cos(now * 0.55) * 0.72;
     blobMagenta.position.y = -2.45 + Math.cos(now * 0.52) * 0.35;
     blobMagenta.intensity = 14.5 + Math.cos(now * 1.05) * 3.5;
@@ -613,22 +663,52 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     blobCyanPink.color.lerpColors(COL_CELESTE, COL_ROSA_CELESTE, 0.5 + 0.5 * Math.sin(now * 0.7));
     blobCyanPink.intensity = 13.5 + Math.sin(now * 0.8 + 1) * 3;
 
-    const beamMix = 0.5 + 0.5 * Math.sin(now * 0.5);
-    lavaBeam.color.lerpColors(COL_PURPURA, COL_MAGENTA, beamMix);
+    lavaBeam.color.lerpColors(COL_PURPURA, COL_MAGENTA, 0.5 + 0.5 * Math.sin(now * 0.5));
 
-    snow.update(now, dt);
+    updateBulbs(now);
 
+    // Teclas: se hunden y se iluminan como si tuvieran un LED dentro
     for (const k of keyMeshes) {
       const d = k.userData;
+      const pressed = k === held;
       d.pulse = Math.max(0, d.pulse - dt * 8);
-      const depth = k === held ? 1 : d.pulse;
+      d.glow = pressed ? 1 : Math.max(0, d.glow - dt * 3);
+      const depth = pressed ? 1 : d.pulse;
       k.position.z += (d.baseZ - depth * KEY_TRAVEL - k.position.z) * 0.4;
+
+      const lit = d.glow > 0.02;
+      if (lit !== d.isLit) {
+        d.isLit = lit;
+        const tex = lit ? d.texLit : d.texOff;
+        d.frontMat.map = tex;
+        d.frontMat.emissiveMap = tex;
+        d.halo.visible = lit;
+      }
+      if (lit) {
+        d.frontMat.emissiveIntensity = KEYPAD_GLOW + d.glow * 1.1;
+        d.halo.material.opacity = d.glow * 0.85;
+      } else {
+        d.frontMat.emissiveIntensity = KEYPAD_GLOW;
+      }
     }
 
     const shake = Math.max(0, shakeEnd - now) / 0.4;
     keypad.position.x = Math.sin(now * 60) * 0.08 * shake;
 
-    dom.style.cursor = lastPointer && keyAt(lastPointer) ? "pointer" : "default";
+    // Transición de desbloqueo
+    if (unlocking) {
+      const u = Math.min((now - unlockT0) / UNLOCK_TIME, 1);
+      const e = easeInOut(u);
+      roomBack.position.y = e * (WALL_H / 2 + 7);        // la pared del fondo sube
+      roomLeft.position.x = -BACK_W / 2 - e * 16;        // las laterales se alejan
+      roomRight.position.x = BACK_W / 2 + e * 16;
+      const mix = THREE.MathUtils.smoothstep(u, 0.05, 0.9);
+      scene.background.copy(BG_DARK).lerp(BG_CREAM, mix); // el fondo se vuelve crema
+      if (u >= 1) {
+        finish();
+        return;
+      }
+    }
 
     if (debugEl) {
       debugEl.textContent =
@@ -653,18 +733,14 @@ export function show_lock(leftNote, rightNote, addDigit, removeDigit, isCorrect,
     dom.removeEventListener("pointermove", onPointerMove);
     dom.removeEventListener("pointerup", onPointerUp);
     dom.removeEventListener("pointercancel", onPointerCancel);
-    dom.removeEventListener("pointerleave", onPointerLeave);
     if (debugEl) debugEl.remove();
-    snow.dispose();
     scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          if (m.map) m.map.dispose();
-          m.dispose();
-        }
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose();
       }
     });
+    ownedTextures.forEach((t) => t.dispose());
     renderer.dispose();
     dom.remove();
   }
